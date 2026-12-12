@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: levelup-cinema
+    runtime: python
+    region: frankfurt
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python cloud.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: CINEMA_DATABASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
