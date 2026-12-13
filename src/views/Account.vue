@@ -1,4 +1,5 @@
 <script setup>
+import ChangePassword from "../components/ChangePassword.vue";
 import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useToast } from "primevue/usetoast";
@@ -89,7 +90,7 @@ async function leave() {
           alt=""
         />
         <div v-if="suggested" class="caption">
-          <span>LevelUp Cinema <i class="pi pi-circle-fill" /> Almaty</span>
+          <span>Cinny <i class="pi pi-circle-fill" /> Almaty</span>
           <h2>{{ suggested.title }}</h2>
           <span
             >{{ suggested.year }} · {{ genre(suggested) }} ·
@@ -107,12 +108,10 @@ async function leave() {
         </div>
         <div v-if="!admin" class="profile-stats">
           <div>
-            <span>{{ myBookings.length }}</span
-            >Bookings
+            <span>{{ myBookings.length }}</span>Bookings
           </div>
           <div>
-            <span>{{ pendingCount }}</span
-            >Pending
+            <span>{{ pendingCount }}</span>Pending
           </div>
         </div>
         <RouterLink class="btn ghost" :to="admin ? '/admin' : '/tickets'"
@@ -126,7 +125,7 @@ async function leave() {
       </aside>
       <div class="form-side">
         <div class="eyebrow">
-          {{ profile ? "Account settings" : "LevelUp Cinema" }}
+          {{ profile ? "Account settings" : "Cinny" }}
         </div>
         <h1>{{ title }}</h1>
         <p class="intro">
@@ -200,8 +199,9 @@ async function leave() {
             :disabled="busy"
           />
         </form>
+        <ChangePassword v-if="profile" />
         <div class="alternate-action" v-if="!profile">
-          {{ register ? "Already registered?" : "New to LevelUp?" }}
+          {{ register ? "Already registered?" : "New to Cinny?" }}
           <RouterLink
             class="link"
             :to="{

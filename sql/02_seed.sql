@@ -2,7 +2,7 @@ SET search_path = cinema, public;
 SET TIME ZONE 5; -- UTC+05:00
 INSERT INTO roles VALUES ('admin','Administrator'),('customer','Viewer');
 INSERT INTO users(name,email,role) VALUES
- ('Cinema Manager','admin@levelup.test','admin'),('Alex Miller','viewer@levelup.test','customer'),
+ ('Cinema Manager','admin@cinny.test','admin'),('Alex Miller','viewer@cinny.test','customer'),
  ('Dana Kim','dana@example.test','customer'),('Amir Ospan','amir@example.test','customer'),
  ('Sara Park','sara@example.test','customer');
 INSERT INTO genres(name) VALUES ('Sci-fi'),('Animation'),('Thriller'),('Drama'),('Comedy'),('Adventure'),('Action');
@@ -53,6 +53,6 @@ INSERT INTO news(movie_id,title,text,published_at) VALUES
 (6,'Interstellar is back on the big screen','Watch our Christopher Nolan retrospective in IMAX and Dolby Atmos.',now()-interval '2 days'),
 (2,'Inside the art of the Spider-Verse','See the watercolor backgrounds and cut-paper edges of a comic book world in motion.',now()-interval '4 days');
 
-UPDATE users SET password_hash='scrypt:32768:8:1$0HWhHKnRqX1Rb1NK$2fa614e6d87c30d4949a6a2dd8af4079f6e539e68427f73052856d72c96cfa231ec3020c300ecd792f680e66dbdab574a52d3178cf22364cb85afcaea28f0a79' WHERE email='viewer@levelup.test';
+UPDATE users SET password_hash='scrypt:32768:8:1$0HWhHKnRqX1Rb1NK$2fa614e6d87c30d4949a6a2dd8af4079f6e539e68427f73052856d72c96cfa231ec3020c300ecd792f680e66dbdab574a52d3178cf22364cb85afcaea28f0a79' WHERE email='viewer@cinny.test';
 
-UPDATE users SET password_hash='scrypt:32768:8:1$m7i89pQwqjpvgmF2$c163abfd3d13985affe025dcafc7673f7f9f3deb14ed7ec6eb61c225ff9cf60fb9903e941e388bf05039d090bf1f5da879b051905fa72702ebf5be03fe4c9047' WHERE email='admin@levelup.test';
+UPDATE users SET password_hash='scrypt:32768:8:1$m7i89pQwqjpvgmF2$c163abfd3d13985affe025dcafc7673f7f9f3deb14ed7ec6eb61c225ff9cf60fb9903e941e388bf05039d090bf1f5da879b051905fa72702ebf5be03fe4c9047' WHERE email='admin@cinny.test';

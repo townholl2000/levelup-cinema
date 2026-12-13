@@ -190,11 +190,14 @@ const thumb = (id) => art(byId("movies", id)?.art);
       aria-label="Loading dashboard"
     ></div>
     <template v-else>
+      <p class="metric-help">
+        Revenue includes confirmed bookings by booking date, including imported
+        orders. Refunds remove their original value.
+      </p>
       <div class="metrics">
         <article class="box" v-for="m in metrics" :key="m.name">
           <div class="split">
-            <span>{{ m.name }}</span
-            ><i :class="'pi pi-' + m.icon" />
+            <span>{{ m.name }}</span><i :class="'pi pi-' + m.icon" />
           </div>
           <h2>{{ m.value }}</h2>
         </article>
@@ -234,8 +237,7 @@ const thumb = (id) => art(byId("movies", id)?.art);
                 }"
               />
               <div>
-                <b>{{ stats.count }}</b
-                ><small>Bookings</small>
+                <b>{{ stats.count }}</b><small>Bookings</small>
               </div>
             </div>
             <dl class="key">
@@ -296,3 +298,11 @@ const thumb = (id) => art(byId("movies", id)?.art);
     </template>
   </div>
 </template>
+
+<style scoped>
+.metric-help {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+</style>

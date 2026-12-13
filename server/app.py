@@ -10,6 +10,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .catalog import register_catalog
 from .database import ROOT, SQL, connect
+from .operations import register_operations
+
+HOLD_LIMIT = 8
 
 DASHBOARD = (SQL / "dashboard.sql").read_text(encoding="utf8")
 
@@ -57,7 +60,7 @@ def create_app(dsn):
     app.config.update(
         SECRET_KEY=secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_NAME="levelup_local",
+        SESSION_COOKIE_NAME="cinny_local",
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=450000,
         TRUSTED_HOSTS=["localhost", "127.0.0.1"],
@@ -102,7 +105,7 @@ def create_app(dsn):
                 g.data = {}
                 if request.method not in ("GET", "HEAD"):
                     require(
-                        request.headers.get("X-LevelUp") == "1" and request.is_json,
+                        request.headers.get("X-Cinny") == "1" and request.is_json,
                         "Expected a JSON application request.",
                         403,
                     )
@@ -187,6 +190,34 @@ def create_app(dsn):
         )
         return {"ok": True}
 
+    @api("auth/password", "PATCH", "any")
+    def change_password():
+        current, new = g.data.get("current"), g.data.get("password")
+        require(
+            isinstance(current, str) and 1 <= len(current) <= 128,
+            "Enter your current password.",
+        )
+        require(
+            isinstance(new, str) and 8 <= len(new) <= 128 and new != current,
+            "Use a different password of 8 to 128 characters.",
+        )
+        user = one(
+            "SELECT password_hash,version FROM users WHERE id=%s FOR UPDATE",
+            (g.user["id"],),
+        )
+        require(
+            user["version"] == session["version"]
+            and check_password_hash(user["password_hash"], current),
+            "Current password is incorrect.",
+            400,
+        )
+        result = one(
+            """UPDATE users SET password_hash=%s, version=version+1 WHERE id=%s RETURNING version""",
+            (generate_password_hash(new), g.user["id"]),
+        )
+        session["version"] = result["version"]
+        return {"ok": True}
+
     @api("admin/users", role="admin")
     def users():
         return rows(
@@ -211,6 +242,7 @@ def create_app(dsn):
         uid = g.user["id"] if g.user else None
         return dict(
             me=g.user,
+            holdLimit=HOLD_LIMIT,
             movies=rows("""SELECT id,title,director,genre_id AS "genreId",year,duration,rating::float AS rating,
                            age,release_date::text AS release,description,art FROM movies ORDER BY id"""),
             halls=rows(
@@ -219,8 +251,8 @@ def create_app(dsn):
             genres=rows("SELECT * FROM genres ORDER BY id"),
             sessions=rows(
                 """SELECT id,movie_id AS "movieId",hall_id AS "hallId",starts_at::date::text AS date,
-                        to_char(starts_at,'HH24:MI') AS time,price FROM sessions s
-                        WHERE %s OR starts_at>localtimestamp OR EXISTS
+                        to_char(starts_at,'HH24:MI') AS time,price,sales,offer FROM screening_offers s
+                        WHERE %s OR (sales='open' AND starts_at>localtimestamp) OR EXISTS
                         (SELECT 1 FROM bookings b WHERE b.session_id=s.id AND b.user_id=%s) ORDER BY id""",
                 (bool(admin), uid),
             ),
@@ -233,9 +265,13 @@ def create_app(dsn):
                 """SELECT o.id,o.user_id AS "userId",o.session_id AS "sessionId",o.seats,o.total,o.status,
                        o.created_at::date::text AS "createdAt",b.expired,
                        CASE WHEN o.status='pending' THEN (extract(epoch FROM b.deadline)*1000)::bigint END AS "expiresAt",
-                       CASE WHEN o.status='confirmed' THEN b.ticket_code::text END AS "ticketCode",
-                       p.method
-                   FROM orders o JOIN booking_state b ON b.id=o.id
+                       CASE WHEN o.status='confirmed' AND d.checked_in_at IS NULL AND d.ends_at>localtimestamp
+                            THEN b.ticket_code::text END AS "ticketCode",
+                       d.movie_title AS "movieTitle",d.hall_name AS "hallName",d.runtime,
+                       (extract(epoch FROM d.ends_at AT TIME ZONE INTERVAL '+05:00')*1000)::bigint AS "endsAt",
+                       to_char(d.checked_in_at,'YYYY-MM-DD HH24:MI') AS "checkedInAt",
+                       d.request_status AS "refundStatus",d.reason AS "refundReason",p.method
+                   FROM orders o JOIN booking_state b ON b.id=o.id JOIN ticket_details d ON d.id=o.id
                    LEFT JOIN payments p ON p.booking_id=o.id AND p.kind='payment'
                    WHERE %s OR o.user_id=%s ORDER BY o.id""",
                 (bool(admin), uid),
@@ -258,7 +294,7 @@ def create_app(dsn):
                 (bool(admin),),
             ),
             news=rows("""SELECT id,movie_id AS "movieId",title,text,published_at::date::text AS "createdAt"
-                         FROM news ORDER BY published_at DESC"""),
+                         FROM news ORDER BY published_at DESC,id DESC"""),
         )
 
     @api("bookings", "POST", "customer")
@@ -267,17 +303,33 @@ def create_app(dsn):
         require(
             type(sid) is int
             and isinstance(labels, list)
-            and 1 <= len(labels) <= 400
+            and 1 <= len(labels) <= HOLD_LIMIT
             and all(isinstance(x, str) and len(x) <= 3 for x in labels)
             and len(set(labels)) == len(labels),
-            "Select distinct seats.",
+            f"Select 1 to {HOLD_LIMIT} distinct seats.",
         )
         # Lock this screening until commit. A second buyer then sees the first order.
+        one("SELECT id FROM sessions WHERE id=%s FOR UPDATE", (sid,))
         show = one(
-            """SELECT hall_id,price FROM sessions WHERE id=%s AND starts_at>localtimestamp FOR UPDATE""",
+            """SELECT * FROM screening_offers WHERE id=%s AND sales='open'
+                      AND starts_at>clock_timestamp()::timestamp""",
             (sid,),
         )
-        require(show, "The screening has ended or changed.", 409)
+        require(
+            show and show["offer"] == g.data.get("offer"),
+            "This screening changed or sales closed. Review the showtime and choose seats again.",
+            409,
+        )
+        held = one(
+            """SELECT coalesce(sum(tickets),0) AS n FROM orders
+                      WHERE user_id=%s AND session_id=%s AND status='pending'""",
+            (g.user["id"], sid),
+        )["n"]
+        require(
+            held + len(labels) <= HOLD_LIMIT,
+            f"Up to {HOLD_LIMIT} unpaid seats per screening. Pay or release your other holds.",
+            409,
+        )
         valid = rows(
             """SELECT st.id FROM seats st WHERE hall_id=%s AND label=ANY(%s) AND NOT EXISTS
                    (SELECT 1 FROM booking_seats bs JOIN booking_state b ON b.id=bs.booking_id
@@ -290,8 +342,9 @@ def create_app(dsn):
             409,
         )
         result = one(
-            "INSERT INTO bookings(user_id,session_id) VALUES(%s,%s) RETURNING id,status",
-            (g.user["id"], sid),
+            """INSERT INTO bookings(user_id,session_id,movie_title,hall_name,runtime)
+               VALUES(%s,%s,%s,%s,%s) RETURNING id,status""",
+            (g.user["id"], sid, show["title"], show["hall_name"], show["duration"]),
         )
         g.cur.execute(
             """INSERT INTO booking_seats (booking_id,seat_id,unit_price)
@@ -304,6 +357,7 @@ def create_app(dsn):
     @api("bookings/<int:bid>", "PATCH", "any")
     def status(bid):
         require(g.data.get("status") == "cancelled", "Access denied.", 403)
+        lock_show(bid)
         result = one(
             """UPDATE bookings b SET status='cancelled' FROM booking_state v
                WHERE b.id=v.id AND b.id=%s AND b.status='pending' AND v.status='pending'
@@ -345,23 +399,7 @@ def create_app(dsn):
             (method, g.user["id"], bid),
         )
 
-    @api("bookings/<int:bid>/refund", "POST", "admin")
-    def refund(bid):
-        lock_show(bid)
-        order = one(
-            """UPDATE bookings b SET status='cancelled',ticket_code=NULL
-                     FROM sessions s,payments p WHERE s.id=b.session_id AND b.id=%s
-                     AND p.booking_id=b.id AND p.kind='payment' AND b.status='confirmed'
-                     AND s.starts_at>clock_timestamp()::timestamp RETURNING b.id""",
-            (bid,),
-        )
-        require(order, "Only paid tickets for future screenings can be refunded.", 409)
-        return one(
-            """INSERT INTO payments(booking_id,kind,method,amount,actor_id)
-                      SELECT booking_id,'refund',method,amount,%s FROM payments
-                      WHERE booking_id=%s AND kind='payment' RETURNING id,amount,kind""",
-            (g.user["id"], bid),
-        )
+    register_operations(api, require, one, lock_show)
 
     @api("movies/<int:mid>/review", "PUT", "customer")
     def review(mid):
@@ -372,6 +410,16 @@ def create_app(dsn):
             and isinstance(text, str)
             and 0 < len(text.strip()) <= 1000,
             "Check rating and review.",
+        )
+        require(
+            one(
+                """SELECT id FROM ticket_details
+                      WHERE user_id=%s AND movie_id=%s AND status='confirmed'
+                      AND ends_at <= clock_timestamp()::timestamp LIMIT 1""",
+                (g.user["id"], mid),
+            ),
+            "Reviews open after your confirmed screening ends.",
+            403,
         )
         return one(
             """INSERT INTO reviews(user_id,movie_id,rating,text) VALUES (%s,%s,%s,%s)

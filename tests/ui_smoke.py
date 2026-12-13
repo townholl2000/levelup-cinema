@@ -6,18 +6,19 @@ All writes are scoped to a fresh database in a temporary directory.
 
 import logging
 import os
-from pathlib import Path
 import sys
 import tempfile
+from contextlib import closing
+from pathlib import Path
 from threading import Thread
 
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from server.app import create_app
-from server.database import initialize, local_database
+from server.database import connect, initialize, local_database
 
 SCREENS = [
     (1920, 1080),
@@ -102,7 +103,7 @@ def sizes(page, label):
 def login(page, admin=False):
     go(page, "/login", ".auth")
     page.locator("input[type=email]").fill(
-        "admin@levelup.test" if admin else "viewer@levelup.test"
+        "admin@cinny.test" if admin else "viewer@cinny.test"
     )
     page.locator("input[type=password]").fill(
         "CinemaDemo42!" if admin else "ViewerDemo42!"
@@ -239,7 +240,7 @@ def booking_flow(page, admin, other):
     click(page, '[aria-label="Toggle theme"]')
     click(page, ".alternate-action a")
     page.locator("input[autocomplete=name]").fill("Cinema Tester")
-    page.locator("input[type=email]").fill("test@levelup.test")
+    page.locator("input[type=email]").fill("test@cinny.test")
     pw = page.locator('input[autocomplete="new-password"]')
     pw.fill("Testing1234!")
     click(page, ".password .icon")
@@ -326,6 +327,7 @@ def booking_flow(page, admin, other):
     sizes(page, "confirmed and cancelled tickets")
     page.evaluate("window.print=()=>window.didPrint=true")
     click(page, ".ticket .btn")
+    page.wait_for_function("window.didPrint === true")
     assert page.evaluate("window.didPrint")
     page.emulate_media(media="print")
     expect(page.locator(".ticket:visible")).to_have_count(1)
@@ -360,6 +362,19 @@ def booking_flow(page, admin, other):
     expect(page.locator(".ticket .cancelled")).to_have_count(2)
     print("Payment, QR, history, refund and revocation OK")
     click(page, ".ticket h2 a")
+    expect(page.locator(".review-rule")).to_be_visible()
+    expect(page.locator(".discussion textarea")).to_have_count(0)
+    # In this disposable DB, assign an existing completed visit to the viewer.
+    mid = int(page.url.split("/movie/")[1].split("?")[0])
+    with closing(connect(dsn)) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE bookings SET user_id=(SELECT id FROM users WHERE email='test@cinny.test')
+                    WHERE id=(SELECT id FROM ticket_details WHERE movie_id=%s AND status='confirmed'
+                              AND ends_at<localtimestamp ORDER BY id LIMIT 1)""",
+            (mid,),
+        )
+        assert cur.rowcount == 1
+    page.reload()
     page.locator(".discussion textarea").fill("A fine evening.")
     choose(page, ".discussion .p-select", "9")
     click(page, ".discussion button[type=submit]")
@@ -497,7 +512,7 @@ def management(page):
     remove("hall")
     expect(page.locator(".records .empty")).to_be_visible()
     tab("users")
-    search("viewer@levelup.test")
+    search("viewer@cinny.test")
     click(page, ".records .link")
     click(page, ".p-confirmdialog-accept-button")
     expect(page.locator(".records .pill.disabled")).to_be_visible()

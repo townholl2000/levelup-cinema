@@ -1,8 +1,10 @@
 """Render entry point. Never runs the local PostgreSQL launcher."""
 
 import os
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import parse_qs, urlsplit
+
 from waitress import serve
+
 from server.app import create_app
 from server.database import initialize
 
@@ -17,7 +19,7 @@ def hosted_app(dsn, hostname, secret, password):
     app.config.update(
         SECRET_KEY=secret,
         SESSION_COOKIE_SECURE=True,
-        SESSION_COOKIE_NAME="__Host-levelup",
+        SESSION_COOKIE_NAME="__Host-cinny",
         TRUSTED_HOSTS=[hostname],
     )
 

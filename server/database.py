@@ -44,8 +44,16 @@ def initialize(dsn, cloud_password=None):
             c.execute("SELECT to_regclass('cinema.payments') AS installed")
             if not c.fetchone()["installed"]:
                 c.execute((SQL / "04_payments.sql").read_text(encoding="utf8"))
+            c.execute("SELECT to_regclass('cinema.refund_requests') AS installed")
+            if not c.fetchone()["installed"]:
+                c.execute((SQL / "05_operations.sql").read_text(encoding="utf8"))
             return
-        for name in ("01_schema.sql", "02_seed.sql", "04_payments.sql"):
+        for name in (
+            "01_schema.sql",
+            "02_seed.sql",
+            "04_payments.sql",
+            "05_operations.sql",
+        ):
             c.execute((SQL / name).read_text(encoding="utf8"))
         # No login is available until setup commits. The hosted viewer registers normally.
         if cloud_password is not None:
@@ -55,7 +63,7 @@ def initialize(dsn, cloud_password=None):
             c.execute("INSERT INTO hosted_install DEFAULT VALUES")
             c.execute("UPDATE users SET password_hash=NULL")
             c.execute(
-                "UPDATE users SET password_hash=%s WHERE role='admin' AND email='admin@levelup.test'",
+                "UPDATE users SET password_hash=%s WHERE role='admin' AND email='admin@cinny.test'",
                 (generate_password_hash(cloud_password),),
             )
             if c.rowcount != 1:
@@ -66,6 +74,7 @@ def initialize(dsn, cloud_password=None):
 def local_database(state):
     """Private cluster using the PostgreSQL tools distributed with pgserver."""
     binaries = Path(find_spec("pgserver").origin).parent / "pginstall" / "bin"
+    role = "levelup" if state.name == ".levelup" else "cinny"
     data = state / "pgdata"
 
     def run(exe, *args):
@@ -82,7 +91,7 @@ def local_database(state):
     if not (data / "PG_VERSION").exists():
         run(
             "initdb",
-            "--username=levelup",
+            f"--username={role}",
             "--auth=scram-sha-256",
             "--pwfile=" + str(key),
             "--encoding=UTF8",
@@ -90,7 +99,7 @@ def local_database(state):
         )
         with (data / "postgresql.conf").open("a", encoding="utf8") as f:
             f.write("\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\n")
-    dsn = f"host=127.0.0.1 port={port} user=levelup dbname=postgres password={key.read_text().strip()}"
+    dsn = f"host=127.0.0.1 port={port} user={role} dbname=postgres password={key.read_text().strip()}"
     run("pg_ctl", "-l", str(state / "postgres.log"), "-o", f"-p {port}", "-w", "start")
     try:
         yield dsn

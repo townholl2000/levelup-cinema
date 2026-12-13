@@ -10,13 +10,11 @@ from threading import Barrier
 from unittest.mock import patch
 
 from server.app import create_app
-from server.database import initialize, local_database, connect
+from server.database import connect, initialize, local_database
 
 
 def send(client, verb, path, **body):
-    return client.open(
-        "/api/" + path, method=verb, json=body, headers={"X-LevelUp": "1"}
-    )
+    return client.open("/api/" + path, method=verb, json=body, headers={"X-Cinny": "1"})
 
 
 class TestCinema(unittest.TestCase):
@@ -42,7 +40,7 @@ class TestCinema(unittest.TestCase):
                     client,
                     "POST",
                     "auth/login",
-                    email=mail + "@levelup.test",
+                    email=mail + "@cinny.test",
                     password=pw,
                 ).status_code,
                 200,
@@ -73,6 +71,7 @@ class TestCinema(unittest.TestCase):
                 "POST",
                 "bookings",
                 sessionId=self.show["id"],
+                offer=self.show["offer"],
                 seats=["A1", "A2"],
                 total=1,
             )
@@ -97,6 +96,7 @@ class TestCinema(unittest.TestCase):
                 "POST",
                 "bookings",
                 sessionId=self.show["id"],
+                offer=self.show["offer"],
                 seats=["A1"],
             ).status_code,
             200,
@@ -116,6 +116,7 @@ class TestCinema(unittest.TestCase):
                 "POST",
                 "bookings",
                 sessionId=self.show["id"],
+                offer=self.show["offer"],
                 seats=["A3", "T99"],
             ).status_code,
             409,
@@ -126,6 +127,7 @@ class TestCinema(unittest.TestCase):
             "POST",
             "bookings",
             sessionId=self.show["id"],
+            offer=self.show["offer"],
             seats=["A3", "A4"],
         ).json
         self.assertNotIn(
@@ -180,13 +182,20 @@ class TestCinema(unittest.TestCase):
         self.assertFalse(self.other.get("/api/state").json["payments"])
         self.assertEqual(
             send(
-                self.other, "POST", "bookings", sessionId=self.show["id"], seats=["A4"]
+                self.other,
+                "POST",
+                "bookings",
+                sessionId=self.show["id"],
+                offer=self.show["offer"],
+                seats=["A4"],
             ).status_code,
             200,
         )
 
     def test_expiry(self):
-        payload = dict(sessionId=self.show["id"], seats=["A5"])
+        payload = dict(
+            sessionId=self.show["id"], offer=self.show["offer"], seats=["A5"]
+        )
         order = send(self.viewer, "POST", "bookings", **payload).json
         with closing(connect(self.dsn)) as db, db, db.cursor() as cur:
             cur.execute(
@@ -209,7 +218,12 @@ class TestCinema(unittest.TestCase):
 
     def test_duplicate_payment(self):
         order = send(
-            self.viewer, "POST", "bookings", sessionId=self.show["id"], seats=["A6"]
+            self.viewer,
+            "POST",
+            "bookings",
+            sessionId=self.show["id"],
+            offer=self.show["offer"],
+            seats=["A6"],
         ).json
         gate = Barrier(2)
 
@@ -219,7 +233,7 @@ class TestCinema(unittest.TestCase):
                 client,
                 "POST",
                 "auth/login",
-                email="viewer@levelup.test",
+                email="viewer@cinny.test",
                 password="ViewerDemo42!",
             )
             gate.wait(timeout=10)

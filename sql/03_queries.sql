@@ -1,4 +1,5 @@
--- LevelUp Cinema. Результаты на исходных тестовых данных от 2026-12-12.
+-- Cinny. Примеры рассчитаны на чистой учебной базе после 01 → 02 → 04 → 05.
+-- Снимок от 2026-12-13 13:11 по времени Алматы. Статусы зависят от момента запуска.
 -- При повторном создании базы даты сдвигаются относительно CURRENT_DATE.
 SET search_path=cinema,public;
 SET TIME ZONE 5; -- UTC+05:00
@@ -52,7 +53,7 @@ SELECT id,name FROM users WHERE password_hash IS NULL ORDER BY id;
 -- 06. Какие шесть ближайших сеансов VIP запланированы на завтра?
 SELECT id, to_char(starts_at,'HH24:MI') AS time, price FROM sessions
 WHERE hall_id=(SELECT id FROM halls WHERE name='VIP')
-AND starts_at::date=current_date+1 ORDER BY starts_at LIMIT 6;
+AND sales='open' AND starts_at::date=current_date+1 ORDER BY starts_at LIMIT 6;
 -- Результат
 -- id | time | price
 -- 1836 | 09:30 | 4800
@@ -66,9 +67,9 @@ SELECT id,concat(to_char(published_at,'DD.MM'),' / ',replace(title,'Spider-Verse
 FROM news ORDER BY published_at DESC LIMIT 3;
 -- Результат
 -- id | label
--- 1 | 12.12 / Soul returns for a family weekend
--- 2 | 10.12 / Interstellar is back on the big screen
--- 3 | 08.12 / Inside the art of the Spiderverse
+-- 1 | 13.12 / Soul returns for a family weekend
+-- 2 | 11.12 / Interstellar is back on the big screen
+-- 3 | 09.12 / Inside the art of the Spiderverse
 
 -- JOIN и агрегаты (9)
 
@@ -108,14 +109,14 @@ JOIN sessions s ON s.id=o.session_id JOIN halls h ON h.id=s.hall_id
 WHERE o.status='confirmed' GROUP BY h.id ORDER BY revenue DESC,h.name;
 -- Результат
 -- name | sold | revenue
--- VIP | 822 | 3945600
--- IMAX | 987 | 3454500
+-- VIP | 820 | 3936000
+-- IMAX | 986 | 3451000
 -- Dolby Atmos | 1066 | 2984800
--- Classic | 1234 | 2714800
+-- Classic | 1232 | 2710400
 
 -- 12. Какой минимальный, средний и максимальный тариф у каждого фильма?
 SELECT m.title,min(s.price) AS cheapest, round(avg(s.price)) AS typical,max(s.price) AS highest
-FROM sessions s JOIN movies m ON s.movie_id=m.id GROUP BY m.id ORDER BY m.title;
+FROM sessions s JOIN movies m ON s.movie_id=m.id WHERE s.sales<>'cancelled' GROUP BY m.id ORDER BY m.title;
 -- Результат
 -- title | cheapest | typical | highest
 -- Blade Runner 2049 | 2200 | 3326 | 4800
@@ -132,7 +133,7 @@ FROM sessions s JOIN movies m ON s.movie_id=m.id GROUP BY m.id ORDER BY m.title;
 
 -- 13. В какие часы завтра начинается больше всего показов?
 SELECT extract(hour FROM starts_at) AS hour,count(*) AS shows FROM sessions
-WHERE starts_at::date=current_date+1 GROUP BY 1 ORDER BY shows DESC,hour;
+WHERE sales='open' AND starts_at::date=current_date+1 GROUP BY 1 ORDER BY shows DESC,hour;
 -- Результат
 -- hour | shows
 -- 9 | 4
@@ -148,17 +149,17 @@ WHERE o.status='confirmed' GROUP BY u.id HAVING count(*)>1 ORDER BY spent DESC,u
 -- name | orders | spent
 -- Amir Ospan | 930 | 4941400
 -- Sara Park | 930 | 4941400
--- Dana Kim | 605 | 3216900
+-- Dana Kim | 602 | 3199400
 
 -- 15. Какую выручку принесли заказы по месяцам оформления?
 SELECT to_char(date_trunc('month',created_at),'YYYY-MM') AS month,sum(total) AS revenue
 FROM orders WHERE status='confirmed' GROUP BY date_trunc('month',created_at) ORDER BY month;
 -- Результат
 -- month | revenue
--- 2026-09 | 3019700
--- 2026-10 | 4394100
--- 2026-11 | 4254100
--- 2026-12 | 1431800
+-- 2026-09 | 2874300
+-- 2026-10 | 4400700
+-- 2026-11 | 4244900
+-- 2026-12 | 1562300
 
 -- 16. Какие места выбраны в пяти последних подтверждённых заказах?
 SELECT o.id,m.title,h.name,array_to_string(o.seats,', ') AS seats,o.total FROM orders o
@@ -166,8 +167,8 @@ JOIN sessions s ON o.session_id=s.id JOIN movies m ON m.id=s.movie_id JOIN halls
 WHERE o.status='confirmed' ORDER BY o.created_at DESC,o.id DESC LIMIT 5;
 -- Результат
 -- id | title | name | seats | total
--- 2767 | Dune: Part Two | IMAX | B3, B4 | 7000
 -- 2773 | Oppenheimer | Dolby Atmos | B3, B4 | 5600
+-- 2767 | Dune: Part Two | IMAX | B3, B4 | 7000
 -- 2785 | Oppenheimer | VIP | B3, B4 | 9600
 -- 2775 | Interstellar | Dolby Atmos | C3 | 2800
 -- 2737 | Flow | IMAX | B3, B4 | 7000
@@ -194,25 +195,25 @@ SELECT band,count(*) AS orders FROM amounts GROUP BY band ORDER BY band;
 -- Результат
 -- band | orders
 -- 1. <3000 | 492
--- 2. 3000–6999 | 1233
--- 3. 7000+ | 740
+-- 2. 3000–6999 | 1231
+-- 3. 7000+ | 739
 
--- 19. Какой процент заявок отменён по каждому фильму с заявками?
+-- 19. Какова доля отменённых и истёкших броней по каждому фильму с заказами?
 SELECT m.title,round(100.0*count(*) FILTER(WHERE b.status='cancelled')/nullif(count(*),0),2) AS cancellation_pct
-FROM bookings b JOIN sessions s ON s.id=b.session_id JOIN movies m ON s.movie_id=m.id
+FROM booking_state b JOIN sessions s ON s.id=b.session_id JOIN movies m ON s.movie_id=m.id
 GROUP BY m.id ORDER BY cancellation_pct DESC,m.title;
 -- Результат
 -- title | cancellation_pct
--- The Grand Budapest Hotel | 12.01
+-- The Grand Budapest Hotel | 12.37
+-- Interstellar | 12.28
+-- Spider-Man: Across the Spider-Verse | 12.06
+-- Oppenheimer | 11.83
+-- The Batman | 11.66
+-- Dune: Part Two | 11.64
+-- Blade Runner 2049 | 11.59
+-- Tenet | 11.55
 -- Inside Out 2 | 11.36
--- Dune: Part Two | 11.27
--- Blade Runner 2049 | 11.23
--- Oppenheimer | 11.11
--- Spider-Man: Across the Spider-Verse | 10.99
--- Flow | 10.83
--- Tenet | 10.83
--- The Batman | 10.60
--- Interstellar | 10.53
+-- Flow | 11.19
 
 -- 20. Какие фильмы принесли больше средней выручки на фильм, если учитывать нулевые продажи?
 WITH sales AS (
@@ -221,19 +222,19 @@ WITH sales AS (
 SELECT title,revenue FROM sales WHERE revenue>(SELECT avg(revenue) FROM sales) ORDER BY revenue DESC,title;
 -- Результат
 -- title | revenue
--- Interstellar | 1337100
--- The Batman | 1325300
+-- Interstellar | 1327500
 -- Spider-Man: Across the Spider-Verse | 1324100
 -- The Grand Budapest Hotel | 1322100
+-- The Batman | 1321800
 -- Oppenheimer | 1308400
 -- Tenet | 1306400
 -- Flow | 1303700
--- Dune: Part Two | 1295800
+-- Dune: Part Two | 1291400
 -- Blade Runner 2049 | 1290200
 -- Inside Out 2 | 1286600
 
 -- 21. Какие фильмы запланированы, но пока не имеют ни одного проданного билета?
-SELECT title FROM movies m WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.movie_id=m.id)
+SELECT title FROM movies m WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.movie_id=m.id AND s.sales='open' AND s.starts_at>localtimestamp)
 AND NOT EXISTS (SELECT 1 FROM sessions s JOIN bookings b ON s.id=b.session_id
  WHERE s.movie_id=m.id AND b.status='confirmed') ORDER BY title;
 -- Результат
@@ -254,48 +255,44 @@ SELECT name,title,sold FROM ranking WHERE pos=1 ORDER BY name,title;
 -- Dolby Atmos | Tenet | 110
 -- Dolby Atmos | The Batman | 110
 -- IMAX | Flow | 101
--- IMAX | The Batman | 101
--- VIP | Interstellar | 87
+-- VIP | Interstellar | 85
+-- VIP | Spider-Man: Across the Spider-Verse | 85
 
 -- 23. Сколько свободных мест осталось на пяти самых загруженных сеансах завтра?
 WITH occupied AS (
  SELECT s.id,h.name,s.starts_at,h.row_count*h.col_count AS capacity,coalesce(sum(o.tickets),0) AS taken
  FROM sessions s JOIN halls h ON h.id=s.hall_id LEFT JOIN orders o ON o.session_id=s.id AND o.status<>'cancelled'
- WHERE s.starts_at::date=current_date+1 GROUP BY s.id,h.id)
+ WHERE s.sales='open' AND s.starts_at::date=current_date+1 GROUP BY s.id,h.id)
 SELECT id,name,starts_at,capacity-taken AS free,round(taken*100.0/nullif(capacity,0),1) AS load_pct
 FROM occupied ORDER BY load_pct DESC,id LIMIT 5;
 -- Результат
 -- id | name | starts_at | free | load_pct
--- 1839 | VIP | 2026-12-13 20:00:00 | 19 | 20.8
--- 1838 | VIP | 2026-12-13 16:30:00 | 21 | 12.5
--- 1823 | IMAX | 2026-12-13 16:30:00 | 55 | 8.3
--- 1827 | Dolby Atmos | 2026-12-13 13:00:00 | 55 | 8.3
--- 1831 | Classic | 2026-12-13 09:30:00 | 55 | 8.3
+-- 1839 | VIP | 2026-12-14 20:00:00 | 20 | 16.7
+-- 1837 | VIP | 2026-12-14 13:00:00 | 22 | 8.3
+-- 1827 | Dolby Atmos | 2026-12-14 13:00:00 | 56 | 6.7
+-- 1823 | IMAX | 2026-12-14 16:30:00 | 57 | 5.0
+-- 1830 | Dolby Atmos | 2026-12-14 23:15:00 | 57 | 5.0
 
 -- Расширенная группировка (7)
 
 -- 24. Сколько заказов у каждого зала по статусам с итогами по залу и кинотеатру?
 SELECT CASE WHEN grouping(h.name)=1 THEN 'All halls' ELSE h.name END AS hall,
  CASE WHEN grouping(b.status)=1 THEN 'All statuses' ELSE b.status END AS status,count(*) AS orders
-FROM bookings b JOIN sessions s ON s.id=b.session_id JOIN halls h ON h.id=s.hall_id
+FROM booking_state b JOIN sessions s ON s.id=b.session_id JOIN halls h ON h.id=s.hall_id
 GROUP BY ROLLUP(h.name,b.status) ORDER BY grouping(h.name),h.name,grouping(b.status),b.status;
 -- Результат
 -- hall | status | orders
--- Classic | cancelled | 95
--- Classic | confirmed | 740
--- Classic | pending | 2
+-- Classic | cancelled | 98
+-- Classic | confirmed | 739
 -- Classic | All statuses | 837
--- Dolby Atmos | cancelled | 82
+-- Dolby Atmos | cancelled | 88
 -- Dolby Atmos | confirmed | 656
--- Dolby Atmos | pending | 6
 -- Dolby Atmos | All statuses | 744
--- IMAX | cancelled | 71
--- IMAX | confirmed | 576
--- IMAX | pending | 4
+-- IMAX | cancelled | 76
+-- IMAX | confirmed | 575
 -- IMAX | All statuses | 651
--- VIP | cancelled | 61
--- VIP | confirmed | 493
--- VIP | pending | 4
+-- VIP | cancelled | 66
+-- VIP | confirmed | 492
 -- VIP | All statuses | 558
 -- All halls | All statuses | 2790
 
@@ -307,20 +304,20 @@ FROM sold GROUP BY CUBE(name,period) ORDER BY grouping(name),name,grouping(perio
 -- Результат
 -- hall | period | tickets
 -- Classic | Day | 576
--- Classic | Evening | 658
--- Classic | All times | 1234
+-- Classic | Evening | 656
+-- Classic | All times | 1232
 -- Dolby Atmos | Day | 656
 -- Dolby Atmos | Evening | 410
 -- Dolby Atmos | All times | 1066
--- IMAX | Day | 823
+-- IMAX | Day | 822
 -- IMAX | Evening | 164
--- IMAX | All times | 987
+-- IMAX | All times | 986
 -- VIP | Day | 410
--- VIP | Evening | 412
--- VIP | All times | 822
--- All halls | Day | 2465
--- All halls | Evening | 1644
--- All halls | All times | 4109
+-- VIP | Evening | 410
+-- VIP | All times | 820
+-- All halls | Day | 2464
+-- All halls | Evening | 1640
+-- All halls | All times | 4104
 
 -- 26. Сколько фильмов по жанрам и возрастным ограничениям, а также во всём каталоге?
 SELECT coalesce(g.name,'All genres') AS genre,coalesce(m.age,'All ages') AS age,count(*) AS films
@@ -347,19 +344,19 @@ SELECT coalesce(month,'All months') AS month,coalesce(day_type,'All days') AS da
 FROM revenue GROUP BY ROLLUP(month,day_type) ORDER BY grouping(month),month,grouping(day_type),day_type;
 -- Результат
 -- month | day_type | revenue
--- 2026-09 | Weekday | 2125400
--- 2026-09 | Weekend | 894300
--- 2026-09 | All days | 3019700
--- 2026-10 | Weekday | 3163400
--- 2026-10 | Weekend | 1230700
--- 2026-10 | All days | 4394100
--- 2026-11 | Weekday | 3114500
--- 2026-11 | Weekend | 1139600
--- 2026-11 | All days | 4254100
--- 2026-12 | Weekday | 908700
--- 2026-12 | Weekend | 523100
--- 2026-12 | All days | 1431800
--- All months | All days | 13099700
+-- 2026-09 | Weekday | 2124300
+-- 2026-09 | Weekend | 750000
+-- 2026-09 | All days | 2874300
+-- 2026-10 | Weekday | 3161600
+-- 2026-10 | Weekend | 1239100
+-- 2026-10 | All days | 4400700
+-- 2026-11 | Weekday | 3115500
+-- 2026-11 | Weekend | 1129400
+-- 2026-11 | All days | 4244900
+-- 2026-12 | Weekday | 1022200
+-- 2026-12 | Weekend | 540100
+-- 2026-12 | All days | 1562300
+-- All months | All days | 13082200
 
 -- 28. Как меняется средняя сумма брони по залам и размеру заказа?
 WITH sales AS (SELECT h.name,o.tickets,o.total FROM orders o JOIN sessions s ON s.id=o.session_id
@@ -376,18 +373,18 @@ FROM sales GROUP BY CUBE(name,tickets) ORDER BY grouping(name,tickets),hall,size
 -- IMAX | 2 | 7000.00
 -- VIP | 1 | 4800.00
 -- VIP | 2 | 9600.00
--- Classic | All sizes | 3668.65
+-- Classic | All sizes | 3667.66
 -- Dolby Atmos | All sizes | 4550.00
--- IMAX | All sizes | 5997.40
--- VIP | All sizes | 8003.25
--- All halls | 1 | 3160.41
--- All halls | 2 | 6389.90
--- All halls | All sizes | 5314.28
+-- IMAX | All sizes | 6001.74
+-- VIP | All sizes | 8000.00
+-- All halls | 1 | 3160.00
+-- All halls | 2 | 6389.16
+-- All halls | All sizes | 5313.65
 
 -- 29. Каковы минимальные и максимальные цены завтра по залам, часам и всему расписанию?
 SELECT coalesce(h.name,'All halls') AS hall,coalesce(to_char(s.starts_at,'HH24:MI'),'All times') AS start_time,
  min(s.price) AS minimum,max(s.price) AS maximum
-FROM sessions s JOIN halls h ON h.id=s.hall_id WHERE s.starts_at::date=current_date+1
+FROM sessions s JOIN halls h ON h.id=s.hall_id WHERE s.sales='open' AND s.starts_at::date=current_date+1
 GROUP BY GROUPING SETS ((h.name),(to_char(s.starts_at,'HH24:MI')),()) ORDER BY hall,start_time;
 -- Результат
 -- hall | start_time | minimum | maximum

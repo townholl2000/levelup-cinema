@@ -5,6 +5,7 @@ import DataTable from "primevue/datatable";
 import Column from "primevue/column";
 import Textarea from "primevue/textarea";
 import { api, mutate } from "../auth";
+import TicketCheck from "../components/TicketCheck.vue";
 import Dashboard from "../components/Dashboard.vue";
 import {
   db,
@@ -31,15 +32,32 @@ const sections = {
   payments: "wallet",
   users: "users",
   reviews: "star",
+  news: "megaphone",
+  checkin: "qrcode",
 };
 const tab = route.params.section || "dashboard";
-const label = tab.slice(0, -1);
-const capitalized = (s) => s[0].toUpperCase() + s.slice(1);
+const label = tab === "news" ? "story" : tab.slice(0, -1);
+const capitalized = (s) =>
+  s === "checkin" ? "Ticket check" : s[0].toUpperCase() + s.slice(1);
 const groups = [
   { name: "Overview", keys: ["dashboard"] },
-  { name: "Programme", keys: ["movies", "genres", "halls", "sessions"] },
-  { name: "Operations", keys: ["bookings", "payments", "users", "reviews"] },
+  {
+    name: "Programme",
+    keys: ["movies", "genres", "halls", "sessions", "news"],
+  },
+  {
+    name: "Operations",
+    keys: ["bookings", "checkin", "payments", "users", "reviews"],
+  },
 ];
+const requests = computed(
+  () =>
+    db.bookings.filter(
+      (b) =>
+        b.refundStatus === "requested" &&
+        start(byId("sessions", b.sessionId)) > now.value,
+    ).length,
+);
 const pending = computed(
   () => db.bookings.filter((b) => b.status === "pending").length,
 );
@@ -99,10 +117,18 @@ async function changeAccess(user) {
 onMounted(() => {
   if (tab === "users") loadUsers();
 });
+const requestsFilter = "Requests";
 const options = {
   payments: ["All", "Payment", "Refund"],
-  bookings: ["All", "Pending", "Confirmed", "Cancelled"],
-  sessions: ["All", "Upcoming", "Past"],
+  bookings: [
+    "All",
+    "Pending",
+    "Confirmed",
+    "Cancelled",
+    requestsFilter,
+    "Checked in",
+  ],
+  sessions: ["All", "Upcoming", "Paused", "Cancelled", "Past"],
   users: ["All", "Active", "Disabled"],
   movies: ["All", "Released", "Coming soon"],
 };
@@ -110,7 +136,8 @@ const columns = {
   movies: ["Title", "Genre", "Year", "Runtime", "Age", "Rating"],
   genres: ["Name", "Movies"],
   halls: ["Name", "Rows", "Columns", "Capacity"],
-  sessions: ["Movie", "Hall", "Date", "Time", "Price"],
+  sessions: ["Movie", "Hall", "Date", "Time", "Price", "Sales"],
+  news: ["Headline", "Movie", "Published"],
   payments: [
     "Transaction",
     "Booking",
@@ -137,6 +164,8 @@ const title = (id) => byId("movies", id)?.title,
   hall = (id) => byId("halls", id)?.name;
 function display(r) {
   switch (tab) {
+    case "news":
+      return [r.title, title(r.movieId) || "Cinema news", r.createdAt];
     case "movies":
       return [
         r.title,
@@ -151,11 +180,24 @@ function display(r) {
     case "halls":
       return [r.name, r.rows, r.columns, r.rows * r.columns];
     case "sessions":
-      return [title(r.movieId), hall(r.hallId), r.date, r.time, money(r.price)];
+      return [
+        title(r.movieId),
+        hall(r.hallId),
+        r.date,
+        r.time,
+        money(r.price),
+        r.sales === "cancelled"
+          ? "Cancelled"
+          : start(r) <= now.value
+            ? "Past"
+            : r.sales === "paused"
+              ? "Paused"
+              : "Open",
+      ];
     case "payments":
       return [
         "TX-" + r.id,
-        "#LU-" + r.bookingId,
+        "#CN-" + r.bookingId,
         name(r.userId),
         r.method,
         money(r.amount),
@@ -165,10 +207,10 @@ function display(r) {
     case "bookings": {
       const s = byId("sessions", r.sessionId);
       return [
-        "#LU-" + r.id,
+        "#CN-" + r.id,
         name(r.userId),
-        title(s.movieId),
-        s.date + " " + s.time + " · " + hall(s.hallId),
+        r.movieTitle,
+        s.date + " " + s.time + " · " + r.hallName,
         r.seats.join(", "),
         money(r.total),
         r.status,
@@ -191,7 +233,7 @@ function matches(r) {
     return false;
   if (
     filtered.value &&
-    ["sessions", "reviews"].includes(tab) &&
+    ["sessions", "reviews", "news"].includes(tab) &&
     r.movieId !== filtered.value
   )
     return false;
@@ -202,8 +244,22 @@ function matches(r) {
   )
     return false;
   if (filter.value === "All") return true;
-  if (tab === "sessions")
-    return start(r) > now.value === (filter.value === "Upcoming");
+  if (tab === "sessions") {
+    if (filter.value === "Cancelled") return r.sales === "cancelled";
+    if (filter.value === "Paused")
+      return r.sales === "paused" && start(r) > now.value;
+    return (
+      r.sales !== "cancelled" &&
+      start(r) > now.value === (filter.value === "Upcoming")
+    );
+  }
+  if (tab === "bookings" && filter.value === requestsFilter)
+    return (
+      r.refundStatus === "requested" &&
+      start(byId("sessions", r.sessionId)) > now.value
+    );
+  if (tab === "bookings" && filter.value === "Checked in")
+    return !!r.checkedInAt;
   if (tab === "users") return r.active === (filter.value === "Active");
   if (tab === "movies")
     return r.release > day.value === (filter.value === "Coming soon");
@@ -211,12 +267,12 @@ function matches(r) {
   return r.status === filter.value.toLowerCase();
 }
 const rows = computed(() => {
-  if (tab === "dashboard") return [];
+  if (tab === "dashboard" || tab === "checkin") return [];
   const data = (tab === "users" ? users.value : db[tab])
     .filter(matches)
     .map((r) => ({ id: r.id, r, cells: display(r) }))
     .filter((o) =>
-      [...o.cells, o.r.ticketCode]
+      [...o.cells, o.r.ticketCode, o.r.text, o.r.refundReason]
         .join(" ")
         .toLowerCase()
         .includes(q.value.toLowerCase().trim()),
@@ -225,7 +281,7 @@ const rows = computed(() => {
     return data.sort(
       (a, b) => (start(a.r) - start(b.r)) * (filter.value === "Past" ? -1 : 1),
     );
-  return data.reverse();
+  return tab === "news" ? data : data.reverse();
 });
 watch([q, filter, filtered], () => (first.value = 0));
 watch(
@@ -256,6 +312,11 @@ const fields = computed(
   () =>
     ({
       genres: [["name", "Name"]],
+      news: [
+        ["title", "Headline"],
+        ["movieId", "Movie (optional)", db.movies],
+        ["text", "Story", "textarea"],
+      ],
       halls: [
         ["name", "Hall name"],
         ["rows", "Rows", "number", 1, 20],
@@ -295,6 +356,7 @@ function edit(row) {
         },
         halls: { rows: 6, columns: 10 },
         genres: {},
+        news: { movieId: null },
         sessions: { date: date(1), time: "12:00", price: 2500 },
       }[tab];
   error.value = "";
@@ -336,6 +398,7 @@ async function submit() {
   try {
     for (const [key, , type] of fields.value) {
       const value = draft.value[key];
+      if (tab === "news" && key === "movieId" && value == null) continue;
       if (
         value == null ||
         String(value).trim() === "" ||
@@ -356,8 +419,60 @@ async function submit() {
     saving.value = false;
   }
 }
-function locked(r) {
-  return tab === "sessions" && db.bookings.some((b) => b.sessionId === r.id);
+const historyIds = computed(() => new Set(db.bookings.map((b) => b.sessionId)));
+const activeIds = computed(
+  () =>
+    new Set(
+      db.bookings
+        .filter((b) => b.status !== "cancelled")
+        .map((b) => b.sessionId),
+    ),
+);
+const managed = ref(null);
+const show = computed(() => byId("sessions", managed.value));
+const showOrders = computed(() =>
+  db.bookings.filter(
+    (b) => b.sessionId === managed.value && b.status !== "cancelled",
+  ),
+);
+const paidCount = computed(
+  () =>
+    showOrders.value.filter((b) => b.status === "confirmed" && b.method).length,
+);
+const changing = ref(false);
+async function setSales(sales) {
+  const sid = managed.value;
+  if (changing.value || !sid) return;
+  changing.value = true;
+  try {
+    await mutate("admin/sessions/" + sid + "/sales", "PATCH", { sales });
+    managed.value = null;
+  } finally {
+    changing.value = false;
+  }
+}
+function cancelShow() {
+  const s = show.value;
+  ask(
+    "Cancel " +
+      title(s.movieId) +
+      " on " +
+      s.date +
+      " at " +
+      s.time +
+      "? This will close sales, revoke tickets and refund " +
+      paidCount.value +
+      " paid orders. This action is final.",
+    () => setSales("cancelled"),
+    "Cancel screening",
+  );
+}
+function reviewRequest(b) {
+  ask(
+    "Decline the refund for #CN-" + b.id + "? This ticket will remain valid.",
+    () => mutate("bookings/" + b.id + "/decline", "POST"),
+    "Decline request",
+  );
 }
 </script>
 <template>
@@ -411,6 +526,7 @@ function locked(r) {
         >
       </Select>
       <Dashboard v-if="tab === 'dashboard'" />
+      <TicketCheck v-else-if="tab === 'checkin'" />
       <template v-else>
         <div class="split workspace-title">
           <h1>
@@ -434,6 +550,23 @@ function locked(r) {
             />
           </div>
         </div>
+        <button
+          v-if="tab === 'bookings' && requests"
+          class="request-banner"
+          @click="
+            filter = requestsFilter;
+            q = '';
+            filtered = null;
+          "
+        >
+          <i class="pi pi-replay" /> {{ requests }}
+          {{ requests === 1 ? "refund request" : "refund requests" }} awaiting
+          review <i class="pi pi-arrow-right" />
+        </button>
+        <p v-if="tab === 'payments'" class="ledger-note">
+          Demo payments and refunds recorded at checkout. Imported bookings
+          without a payment record are excluded.
+        </p>
         <div class="filters admin-filters">
           <div class="search">
             <i class="pi pi-search" /><InputText
@@ -462,7 +595,11 @@ function locked(r) {
             aria-label="Filter records"
           />
           <Select
-            v-if="['sessions', 'bookings', 'reviews', 'movies'].includes(tab)"
+            v-if="
+              ['sessions', 'bookings', 'reviews', 'movies', 'news'].includes(
+                tab,
+              )
+            "
             v-model="filtered"
             show-clear
             :options="tab === 'movies' ? db.genres : db.movies"
@@ -551,27 +688,54 @@ function locked(r) {
           <Column v-if="tab !== 'payments'" header="Actions"
             ><template #body="{ data }">
               <div class="row tools" v-if="tab === 'bookings'">
-                <button
-                  v-if="
+                <small
+                  v-if="data.r.checkedInAt && data.r.status === 'confirmed'"
+                  class="entry-done"
+                  >Checked in</small
+                >
+                <template
+                  v-else-if="
                     data.r.status === 'confirmed' &&
                     data.r.method &&
                     start(byId('sessions', data.r.sessionId)) > now
                   "
-                  class="danger refund"
-                  @click="
-                    ask(
-                      'Refund ' +
-                        money(data.r.total) +
-                        ' for #LU-' +
-                        data.id +
-                        ' and release all seats? This is a simulated refund.',
-                      () => mutate('bookings/' + data.id + '/refund', 'POST'),
-                      'Refund',
-                    )
-                  "
                 >
-                  Refund
-                </button>
+                  <div
+                    class="request-reason"
+                    v-if="data.r.refundStatus === 'requested'"
+                  >
+                    <b>Refund requested</b>
+                    <span>{{
+                      data.r.refundReason || "No reason provided"
+                    }}</span>
+                    <button class="link" @click="reviewRequest(data.r)">
+                      Decline
+                    </button>
+                  </div>
+                  <small v-if="data.r.refundStatus === 'declined'"
+                    >Declined</small
+                  >
+                  <button
+                    class="danger refund"
+                    @click="
+                      ask(
+                        'Refund ' +
+                          money(data.r.total) +
+                          ' for #CN-' +
+                          data.id +
+                          ' and release all seats? This is a simulated refund.',
+                        () => mutate('bookings/' + data.id + '/refund', 'POST'),
+                        'Refund',
+                      )
+                    "
+                  >
+                    {{
+                      data.r.refundStatus === "requested"
+                        ? "Approve refund"
+                        : "Refund"
+                    }}
+                  </button></template
+                >
                 <small
                   v-else-if="data.r.status === 'cancelled' && data.r.method"
                   >Refunded</small
@@ -581,7 +745,7 @@ function locked(r) {
                     class="danger"
                     @click="
                       ask(
-                        'Cancel booking #LU-' +
+                        'Cancel booking #CN-' +
                           data.id +
                           ' and release its seats?',
                         () => status(data.id, 'cancelled'),
@@ -592,7 +756,11 @@ function locked(r) {
                     Cancel
                   </button> </template
                 ><small v-else>{{
-                  data.r.expired ? "Expired" : "Closed"
+                  data.r.expired
+                    ? "Expired"
+                    : data.r.status === "confirmed" && !data.r.method
+                      ? "Imported"
+                      : "Closed"
                 }}</small>
               </div>
               <template v-else-if="tab === 'users'"
@@ -610,7 +778,38 @@ function locked(r) {
                   {{ data.r.active ? "Disable" : "Enable" }}</button
                 ><small v-else>Protected</small></template
               >
-              <small v-else-if="locked(data.r)">Has bookings</small>
+              <template v-else-if="tab === 'sessions'">
+                <div
+                  v-if="data.r.sales !== 'cancelled' && start(data.r) > now"
+                  class="row tools session-tools"
+                >
+                  <button
+                    class="link manage-screening"
+                    @click="managed = data.id"
+                  >
+                    Manage
+                  </button>
+                  <button
+                    v-if="!activeIds.has(data.id)"
+                    class="icon"
+                    aria-label="Edit session"
+                    @click="edit(data.r)"
+                  >
+                    <i class="pi pi-pencil" />
+                  </button>
+                  <button
+                    v-if="!historyIds.has(data.id)"
+                    class="icon trash"
+                    aria-label="Delete session"
+                    @click="
+                      ask('Remove this session?', () => remove(tab, data.id))
+                    "
+                  >
+                    <i class="pi pi-trash" />
+                  </button>
+                </div>
+                <small v-else>Archived</small>
+              </template>
               <div class="row tools" v-else>
                 <button
                   v-if="fields"
@@ -637,6 +836,57 @@ function locked(r) {
       </template>
     </section>
     <Dialog
+      :visible="!!show"
+      header="Manage screening"
+      class="account-dialog"
+      modal
+      :draggable="false"
+      :closable="!changing"
+      :close-on-escape="!changing"
+      @update:visible="managed = null"
+    >
+      <div v-if="show" class="stack sales-panel">
+        <div class="sales-overview">
+          <h3>{{ title(show.movieId) }}</h3>
+          <p>{{ show.date }} · {{ show.time }} · {{ hall(show.hallId) }}</p>
+          <b
+            >{{ showOrders.length }} active orders · {{ paidCount }} paid via
+            checkout</b
+          >
+        </div>
+        <p>
+          Pausing hides this showtime from new buyers. Existing holds can still
+          be paid.
+        </p>
+        <Button
+          v-if="show.sales === 'open'"
+          icon="pi pi-pause"
+          label="Pause sales"
+          :disabled="changing"
+          @click="run(() => setSales('paused'), 'Sales paused')"
+        />
+        <Button
+          v-else-if="show.sales === 'paused'"
+          icon="pi pi-play"
+          label="Resume sales"
+          :disabled="changing"
+          @click="run(() => setSales('open'), 'Sales resumed')"
+        />
+        <p>
+          Cancellation releases all seats and refunds demo payments. Imported
+          orders are cancelled without creating payments.
+        </p>
+        <Button
+          label="Cancel screening"
+          icon="pi pi-times"
+          outlined
+          severity="danger"
+          :disabled="changing"
+          @click="cancelShow"
+        />
+      </div>
+    </Dialog>
+    <Dialog
       v-model:visible="visible"
       modal
       :draggable="false"
@@ -651,19 +901,32 @@ function locked(r) {
         class="stack editor-grid"
         @submit.prevent="submit"
       >
+        <p
+          class="span ledger-note"
+          v-if="tab === 'sessions' && historyIds.has(draft.id)"
+        >
+          The original screening stays in the order history. Saving creates a
+          replacement with these details.
+        </p>
         <label
           v-for="[key, name, type, min, max, step] of fields"
           :key="key"
           :class="{
-            span: ['name', 'description', 'movieId', 'title', 'price'].includes(
-              key,
-            ),
+            span: [
+              'name',
+              'description',
+              'movieId',
+              'title',
+              'price',
+              'text',
+            ].includes(key),
           }"
           >{{ name }}
           <Select
             v-if="Array.isArray(type)"
             v-model="draft[key]"
             :options="type"
+            :show-clear="tab === 'news'"
             :option-label="
               key === 'movieId'
                 ? 'title'
@@ -736,3 +999,63 @@ function locked(r) {
     </Dialog>
   </div>
 </template>
+<style scoped>
+.sales-panel p,
+.ledger-note {
+  font-size: 14px;
+  color: var(--muted);
+}
+.ledger-note {
+  margin-bottom: 18px;
+}
+.sales-overview {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--tint);
+}
+.sales-overview b {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.request-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  text-align: left;
+}
+.request-reason {
+  display: grid;
+  gap: 4px;
+  max-width: 180px;
+  text-align: left;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.request-reason b {
+  color: var(--gold);
+}
+.request-reason button {
+  justify-self: start;
+}
+.entry-done {
+  color: var(--green);
+}
+.tools:has(.request-reason),
+.session-tools {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.manage-screening {
+  font-size: 13px;
+}
+</style>

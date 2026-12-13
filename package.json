@@ -1,5 +1,5 @@
 {
-  "name": "levelup-cinema",
+  "name": "cinny",
   "version": "3.0.0",
   "private": true,
   "type": "module",
@@ -11,6 +11,7 @@
     "@fontsource-variable/manrope": "^5.3.2",
     "@primeuix/themes": "^1.2.5",
     "chart.js": "^4.5.0",
+    "jsqr": "^1.4.0",
     "primeicons": "^7.0.0",
     "primevue": "^4.4.1",
     "qrcode.vue": "^3.11.1",

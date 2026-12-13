@@ -7,8 +7,9 @@ export function startBooking(
   sessionId = null,
   chosen = [],
   date = null,
+  offer = null,
 ) {
-  booking.value = { movieId, sessionId, chosen, date };
+  booking.value = { movieId, sessionId, chosen, date, offer };
 }
 export function seatsLeft(session) {
   const hall = byId("halls", session.hallId);

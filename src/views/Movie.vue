@@ -3,6 +3,8 @@ import { computed, ref, watch, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   me,
+  myBookings,
+  now,
   admin,
   byId,
   upcoming,
@@ -32,10 +34,15 @@ const nearest = computed(() => sessions.value.find((s) => seatsLeft(s) > 0));
 const author = (r) => byId("users", r.userId)?.name || "Viewer";
 const saving = ref(false);
 async function publish() {
-  if (saving.value) return;
+  if (saving.value || !canReview.value) return;
   saving.value = true;
   try {
-    await run(() => review(id, rating.value, text.value), "Review saved");
+    const body = text.value,
+      score = rating.value;
+    if (await run(() => review(id, score, body), "Review saved")) {
+      draftBase = [body.trim(), score];
+      text.value = draftBase[0];
+    }
   } finally {
     saving.value = false;
   }
@@ -53,6 +60,7 @@ onMounted(async () => {
   const show = sessions.value.find((s) => s.id === Number(route.query.session));
   if (!route.query.book && !route.query.session) return;
   if (show) selected.value = show.date;
+  const offer = route.query.offer;
   const requested = String(route.query.seats || "")
     .split(",")
     .filter(Boolean);
@@ -60,7 +68,7 @@ onMounted(async () => {
     path: route.path,
     query: selected.value ? { date: selected.value } : {},
   });
-  startBooking(id, show?.id, requested, selected.value);
+  startBooking(id, show?.id, requested, selected.value, offer);
 });
 const reviews = computed(() => filmReviews(id));
 const own = computed(() =>
@@ -68,11 +76,25 @@ const own = computed(() =>
 );
 const text = ref(""),
   rating = ref(null);
+const canReview = computed(() =>
+  myBookings.value.some(
+    (b) =>
+      b.status === "confirmed" &&
+      b.endsAt <= now.value &&
+      byId("sessions", b.sessionId)?.movieId === id,
+  ),
+);
+let draftBase = ["", null];
 watch(
-  own,
-  (r) => {
-    text.value = r?.text || "";
-    rating.value = r?.rating || null;
+  [() => me.value?.id, own],
+  ([uid, r], [prev]) => {
+    if (
+      uid === prev &&
+      (text.value !== draftBase[0] || rating.value !== draftBase[1])
+    )
+      return;
+    draftBase = [r?.text || "", r?.rating || null];
+    [text.value, rating.value] = draftBase;
   },
   { immediate: true },
 );
@@ -161,9 +183,18 @@ watch(
           </p>
         </div>
         <div class="discussion">
-          <form class="box stack" v-if="me && !admin" @submit.prevent="publish">
+          <p v-if="me && !admin && !canReview" class="review-rule box">
+            <i class="pi pi-ticket" /> You can review this movie after your
+            confirmed screening ends.
+          </p>
+          <form
+            class="box stack"
+            v-if="me && !admin && canReview"
+            @submit.prevent="publish"
+          >
             <Textarea
               v-model="text"
+              :disabled="saving"
               rows="3"
               required
               maxlength="1000"
@@ -173,6 +204,7 @@ watch(
             <div class="split">
               <Select
                 v-model="rating"
+                :disabled="saving"
                 :options="[10, 9, 8, 7, 6, 5, 4, 3, 2, 1]"
                 placeholder="Score / 10"
                 aria-label="Score"
@@ -189,8 +221,7 @@ watch(
             <div class="row">
               <span class="avatar">{{ author(r)[0].toUpperCase() }}</span>
               <div class="grow">
-                <b>{{ author(r) }}</b
-                ><small
+                <b>{{ author(r) }}</b><small
                   >{{ dateLabel(r.createdAt) }}
                   {{ r.createdAt.slice(0, 4) }}</small
                 >
@@ -221,6 +252,16 @@ watch(
   </section>
 </template>
 <style scoped>
+.review-rule {
+  padding: 18px 20px;
+  color: var(--copy);
+  background: var(--surface);
+  margin-bottom: 18px;
+}
+.review-rule i {
+  color: var(--accent);
+  margin-right: 6px;
+}
 .film-hero {
   padding-top: calc(var(--nav) + 24px);
   padding-bottom: 46px;

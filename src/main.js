@@ -26,7 +26,7 @@ watchEffect(() => {
   document.querySelector('meta[name="theme-color"]').content =
     theme.value === "dark" ? "#09090f" : "#f7f7fb";
   try {
-    localStorage.setItem("levelup.theme", theme.value);
+    localStorage.setItem("cinny.theme", theme.value);
   } catch {}
 });
 const app = createApp(App);

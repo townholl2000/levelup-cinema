@@ -1,17 +1,27 @@
 <template>
-  <RouterLink class="brand" to="/" aria-label="LevelUp home">
-    <svg viewBox="0 0 42 42" aria-hidden="true" fill="none">
-      <path d="M3 5.3A3 3 0 0 1 7.52 2.7L17 8.3V26L3 37Z" fill="#A78BFA" />
+  <RouterLink class="brand" to="/" aria-label="Cinny home"
+    ><svg
+      viewBox="0 0 44 44"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
-        d="M3 36.4V27.6L26.5 14l11.6 6.65a2 2 0 0 1 0 3.46L7.51 40.3A3.1 3.1 0 0 1 3 37.5Z"
-        fill="#8B5CF6"
+        d="M36 10a18 18 0 1 0 0 24"
+        stroke="#8B5CF6"
+        stroke-width="7"
+        stroke-linecap="round"
       />
-      <path d="M3 27.6 17 19.5v6.2L3 35.6Z" fill="#6638D0" />
       <path
-        d="M21 4.7a1.8 1.8 0 0 1 2.7-1.55l15 8.6a1.8 1.8 0 0 1 .02 3.1l-4.1 2.42L21 9.42Z"
-        fill="#C4B5FD"
+        d="M4 22A18 18 0 0 1 36 10"
+        stroke="#B39BFF"
+        stroke-width="7"
+        stroke-linecap="round"
       />
-    </svg>
-    <span>Level<span>Up</span></span>
-  </RouterLink>
+      <path
+        d="M18 14.7c0-1.6 1.7-2.5 3.1-1.7L34 20.3a2 2 0 0 1 0 3.4L21.1 31c-1.4.8-3.1-.1-3.1-1.7Z"
+        fill="#9865FF"
+      /></svg
+    ><span>Cin<span>ny</span></span></RouterLink
+  >
 </template>

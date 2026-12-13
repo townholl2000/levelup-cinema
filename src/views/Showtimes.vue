@@ -68,9 +68,7 @@ function reset() {
     <div class="split programme-title">
       <div>
         <h1>Showtimes</h1>
-        <p class="zone">
-          <i class="pi pi-map-marker" /> LevelUp Cinema · Almaty time
-        </p>
+        <p class="zone"><i class="pi pi-map-marker" /> Cinny · Almaty time</p>
       </div>
       <div class="search">
         <i class="pi pi-search" aria-hidden="true" /><InputText

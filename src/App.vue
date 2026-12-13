@@ -199,7 +199,7 @@ function search() {
         /></RouterLink>
       </div>
       <div class="split fine">
-        <span>© {{ day.slice(0, 4) }} LevelUp Cinema · Almaty, Kazakhstan</span
+        <span>© {{ day.slice(0, 4) }} Cinny · Almaty, Kazakhstan</span
         ><span>Sample screenings · Simulated payments only</span>
       </div>
     </div>

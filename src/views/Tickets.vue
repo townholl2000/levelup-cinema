@@ -5,7 +5,9 @@ import { dateLabel, money } from "../data";
 import Poster from "../components/Poster.vue";
 import { useFeedback } from "../feedback";
 import { useRoute, useRouter } from "vue-router";
-import { db, serverNow } from "../auth";
+import Textarea from "primevue/textarea";
+import { start } from "../data";
+import { db, serverNow, mutate, paymentChecks } from "../auth";
 import { QrcodeSvg } from "qrcode.vue";
 import Checkout from "../components/Checkout.vue";
 const route = useRoute(),
@@ -44,10 +46,19 @@ const tickets = computed(() =>
       const s = byId("sessions", b.sessionId);
       return {
         ...b,
+        ended: b.endsAt <= clock.value,
+        canRefund:
+          b.status === "confirmed" &&
+          b.method &&
+          !b.checkedInAt &&
+          !b.refundStatus &&
+          start(s) > clock.value,
+        validCode: b.ticketCode && !b.checkedInAt && b.endsAt > clock.value,
+        verifying: paymentChecks.has(b.id),
         history: db.payments.filter((p) => p.bookingId === b.id),
         s,
-        m: byId("movies", s.movieId),
-        h: byId("halls", s.hallId),
+        m: { ...byId("movies", s.movieId), title: b.movieTitle },
+        h: { ...byId("halls", s.hallId), name: b.hallName },
       };
     }),
 );
@@ -65,11 +76,92 @@ function clearPrint() {
   printing.value = null;
 }
 onUnmounted(() => window.removeEventListener("afterprint", clearPrint));
+let syncing = false;
+async function syncVisible() {
+  if (
+    document.hidden ||
+    syncing ||
+    updating.value ||
+    selected.value?.status === "pending" ||
+    printing.value !== null
+  )
+    return;
+  syncing = true;
+  try {
+    await refresh();
+  } catch {
+    /* global notice includes Retry */
+  } finally {
+    syncing = false;
+  }
+}
+const syncTimer = setInterval(syncVisible, 12000);
+window.addEventListener("focus", syncVisible);
+document.addEventListener("visibilitychange", syncVisible);
+onUnmounted(() => {
+  clearInterval(syncTimer);
+  window.removeEventListener("focus", syncVisible);
+  document.removeEventListener("visibilitychange", syncVisible);
+});
+const requesting = ref(null),
+  reason = ref(""),
+  submitting = ref(false),
+  requestError = ref("");
+const requestTicket = computed(() =>
+  tickets.value.find((b) => b.id === requesting.value),
+);
+async function requestRefund() {
+  if (submitting.value || !requestTicket.value?.canRefund) return;
+  submitting.value = true;
+  requestError.value = "";
+  try {
+    await mutate("bookings/" + requesting.value + "/refund-request", "POST", {
+      reason: reason.value,
+    });
+    requesting.value = null;
+    await run(() => {}, "Request sent to the cinema");
+  } catch (e) {
+    requestError.value = e.message;
+  } finally {
+    submitting.value = false;
+  }
+}
+const codeId = ref(null);
+const showCode = computed(() =>
+  tickets.value.find((t) => t.id === codeId.value && t.validCode),
+);
+async function openCode(id) {
+  if (updating.value) return;
+  updating.value = true;
+  try {
+    await run(async () => {
+      await refresh();
+      clock.value = serverNow();
+      if (!tickets.value.some((t) => t.id === id && t.validCode))
+        throw Error("Ticket is no longer valid for entry.");
+      codeId.value = id;
+    });
+  } finally {
+    updating.value = false;
+  }
+}
 async function printTicket(id) {
-  printing.value = id;
-  await nextTick();
-  window.addEventListener("afterprint", clearPrint, { once: true });
-  window.print();
+  if (updating.value) return;
+  updating.value = true;
+  try {
+    await run(async () => {
+      await refresh();
+      clock.value = serverNow();
+      if (!tickets.value.find((t) => t.id === id)?.validCode)
+        throw Error("Ticket is no longer valid for entry.");
+      printing.value = id;
+      await nextTick();
+      window.addEventListener("afterprint", clearPrint, { once: true });
+      window.print();
+    });
+  } finally {
+    updating.value = false;
+  }
 }
 </script>
 <template>
@@ -85,6 +177,74 @@ async function printTicket(id) {
       @close="dismiss"
       @paid="paid"
     />
+    <Dialog
+      :visible="requesting !== null"
+      @update:visible="requesting = null"
+      header="Request a refund"
+      modal
+      :draggable="false"
+      :closable="!submitting"
+      :close-on-escape="!submitting"
+      class="account-dialog"
+    >
+      <form
+        class="stack refund-editor"
+        v-if="requestTicket?.canRefund"
+        @submit.prevent="requestRefund"
+      >
+        <div class="refund-summary">
+          <b>{{ requestTicket.m.title }}</b>
+          <p>
+            {{ dateLabel(requestTicket.s.date) }} · {{ requestTicket.s.time }} ·
+            {{ requestTicket.seats.join(", ") }}
+          </p>
+          <strong>{{ money(requestTicket.total) }}</strong>
+        </div>
+        <p>
+          The cinema will review your request before showtime. A refund releases
+          all seats in this order. Entry is on hold during review.
+        </p>
+        <label
+          >Reason (optional)<Textarea
+            rows="3"
+            v-model="reason"
+            maxlength="500"
+            placeholder="What changed?"
+        /></label>
+        <p class="error" v-if="requestError" role="alert">{{ requestError }}</p>
+        <Button
+          type="submit"
+          label="Send request"
+          icon="pi pi-send"
+          :loading="submitting"
+          :disabled="submitting"
+        />
+      </form>
+      <p v-else>This order can no longer be refunded.</p>
+    </Dialog>
+    <Dialog
+      :visible="!!showCode"
+      @update:visible="codeId = null"
+      modal
+      header="Ticket code"
+      class="account-dialog"
+      :draggable="false"
+    >
+      <div v-if="showCode" class="ticket-code">
+        <QrcodeSvg
+          :value="showCode.ticketCode"
+          :size="228"
+          :margin="4"
+          level="M"
+        />
+        <b>{{ showCode.m.title }} · {{ showCode.s.time }}</b>
+        <span
+          >Single entry · {{ showCode.seats.length }}
+          {{ showCode.seats.length === 1 ? "guest" : "guests" }}</span
+        >
+        <code>{{ showCode.ticketCode }}</code>
+      </div>
+    </Dialog>
     <div class="split title-row">
       <h1>My Tickets</h1>
       <Button
@@ -135,7 +295,7 @@ async function printTicket(id) {
         /></RouterLink>
         <div class="grow">
           <div class="split">
-            <div class="issuer"><i class="pi pi-ticket" />LevelUp Cinema</div>
+            <div class="issuer"><i class="pi pi-ticket" />Cinny</div>
             <span class="pill" :class="b.status">{{ b.status }}</span>
           </div>
           <h2>
@@ -163,7 +323,7 @@ async function printTicket(id) {
       </div>
       <div class="stub">
         <QrcodeSvg
-          v-if="b.ticketCode"
+          v-if="b.validCode"
           :value="b.ticketCode"
           :size="108"
           :margin="4"
@@ -177,9 +337,9 @@ async function printTicket(id) {
           class="btn resume"
           @click="router.replace({ path: '/tickets', query: { pay: b.id } })"
         >
-          Pay · {{ remaining(b) }}
+          {{ b.verifying ? "Check payment" : "Pay · " + remaining(b) }}
         </button>
-        <div class="reference">#LU-{{ b.id }}</div>
+        <div class="reference">#CN-{{ b.id }}</div>
         <div>
           <small
             >{{ b.seats.length }}
@@ -188,10 +348,10 @@ async function printTicket(id) {
         </div>
         <button
           class="cancel-action"
-          v-if="b.status === 'pending'"
+          v-if="b.status === 'pending' && !b.verifying"
           @click="
             ask(
-              'Release all seats for booking #LU-' + b.id + '?',
+              'Release all seats for booking #CN-' + b.id + '?',
               () => status(b.id, 'cancelled'),
               'Cancel booking',
             )
@@ -201,14 +361,52 @@ async function printTicket(id) {
         </button>
         <button
           class="btn"
-          v-else-if="b.status === 'confirmed'"
+          v-else-if="b.validCode"
+          :disabled="updating"
           @click="printTicket(b.id)"
         >
           <i class="pi pi-print" />Print ticket
         </button>
       </div>
+      <div v-if="b.validCode" class="ticket-actions">
+        <button
+          class="link show-code"
+          :disabled="updating"
+          @click="openCode(b.id)"
+        >
+          <i class="pi pi-qrcode" /> Show ticket code
+        </button>
+        <button
+          class="link request-refund"
+          v-if="b.canRefund"
+          @click="
+            reason = '';
+            requestError = '';
+            requesting = b.id;
+          "
+        >
+          <i class="pi pi-replay" /> Request refund
+        </button>
+        <span
+          v-if="b.refundStatus === 'requested' && start(b.s) > clock"
+          class="request-open"
+          >Refund requested · Entry on hold</span
+        >
+        <span v-else-if="b.refundStatus === 'declined'"
+          >Refund declined · Ticket remains valid</span
+        >
+        <span
+          v-else-if="
+            b.refundStatus === 'expired' || b.refundStatus === 'requested'
+          "
+          >Refund window closed</span
+        >
+      </div>
       <div class="ticket-note">
-        <template v-if="b.status === 'pending'"
+        <template v-if="b.verifying"
+          ><i class="pi pi-refresh" /> Refresh to verify your payment.</template
+        >
+        <template v-else-if="b.status === 'pending'"
           ><i class="pi pi-clock" />Complete payment before the timer
           ends.</template
         >
@@ -222,9 +420,16 @@ async function printTicket(id) {
           }}
           Seats released.</template
         >
+        <template v-else-if="b.checkedInAt"
+          ><i class="pi pi-check-circle" />Checked in · {{ b.checkedInAt }} ·
+          All seats admitted</template
+        >
+        <template v-else-if="b.ended"
+          ><i class="pi pi-history" />Past screening · Entry closed</template
+        >
         <template v-else
-          ><i class="pi pi-info-circle" />LevelUp Cinema · Almaty · Demo ticket
-          only. Not valid for entry.</template
+          ><i class="pi pi-info-circle" />Cinny · Almaty · Demo ticket. Entry
+          opens 30 minutes before showtime.</template
         >
       </div>
       <details v-if="b.history.length" class="history">
@@ -239,6 +444,65 @@ async function printTicket(id) {
   </section>
 </template>
 <style scoped>
+.ticket-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+  padding: 15px 24px;
+  gap: 12px 24px;
+  font-size: 13px;
+}
+.ticket-actions span {
+  color: var(--muted);
+}
+.ticket-actions .request-open {
+  color: var(--gold);
+}
+.refund-editor p {
+  font-size: 14px;
+  color: var(--copy);
+}
+.refund-summary {
+  background: var(--tint);
+  border-radius: 14px;
+  padding: 18px;
+}
+.refund-summary strong {
+  display: block;
+  font-size: 22px;
+  margin-top: 10px;
+  color: var(--accent);
+}
+.ticket-code {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+}
+.ticket-code svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: 14px;
+}
+.ticket-code code {
+  font-size: 13px;
+  user-select: all;
+  background: var(--soft);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  padding: 12px;
+}
+.ticket-code span {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media print {
+  .ticket-actions {
+    display: none !important;
+  }
+}
 .pass-qr {
   background: #fff;
   border-radius: 12px;

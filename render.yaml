@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: levelup-cinema
+    name: cinny
     runtime: python
     region: frankfurt
     plan: free

@@ -407,3 +407,7 @@ input[type="file"] {
   overflow: hidden;
   white-space: nowrap;
 }
+
+.p-dialog.account-dialog {
+  width: min(440px, 92vw);
+}

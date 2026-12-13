@@ -1,8 +1,8 @@
 import { computed, ref } from "vue";
-import { me, admin, db, refresh, mutate } from "./auth";
+import { me, admin, db, refresh, mutate, serverNow } from "./auth";
 import { date, start } from "./data";
 export { me, admin, db, refresh };
-export const now = ref(Date.now());
+export const now = ref(serverNow());
 const lookups = new Map();
 export function byId(table, id) {
   if (!lookups.has(table))
@@ -14,16 +14,19 @@ export function byId(table, id) {
 }
 export const theme = ref("dark");
 try {
-  theme.value = localStorage.getItem("levelup.theme") || "dark";
+  theme.value =
+    localStorage.getItem("cinny.theme") ||
+    localStorage.getItem("levelup.theme") ||
+    "dark";
 } catch {}
 export const day = computed(() => {
   void now.value;
   return date();
 });
-setInterval(() => (now.value = Date.now()), 15000);
+setInterval(() => (now.value = serverNow()), 15000);
 export const upcoming = computed(() =>
   db.sessions
-    .filter((s) => start(s) > now.value)
+    .filter((s) => s.sales === "open" && start(s) > now.value)
     .sort((a, b) => start(a) - start(b)),
 );
 export const genre = (m) => byId("genres", m.genreId)?.name;
@@ -46,8 +49,8 @@ export const average = (list) =>
     ? (list.reduce((n, r) => n + r.rating, 0) / list.length).toFixed(1)
     : "—";
 
-export const book = (sessionId, seats) =>
-  mutate("bookings", "POST", { sessionId, seats });
+export const book = (sessionId, seats, offer) =>
+  mutate("bookings", "POST", { sessionId, seats, offer });
 export const status = (id, status) =>
   mutate("bookings/" + id, "PATCH", { status });
 export const review = (id, rating, text) =>

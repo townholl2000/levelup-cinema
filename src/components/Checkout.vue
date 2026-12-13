@@ -1,13 +1,13 @@
 <script setup>
-import { ref } from "vue";
-import { mutate } from "../auth";
+import { computed, ref } from "vue";
+import { api, refresh, paymentChecks, me, db } from "../auth";
 import { money, dateLabel } from "../data";
-import { useFeedback } from "../feedback";
+import { useToast } from "primevue/usetoast";
 import Poster from "./Poster.vue";
 import { QrcodeSvg } from "qrcode.vue";
 const props = defineProps({ ticket: Object, time: String });
 const emit = defineEmits(["close", "paid"]);
-const { run } = useFeedback();
+const toast = useToast();
 const methods = [
   ["Kaspi QR", "qrcode"],
   ["Bank Card", "credit-card"],
@@ -15,18 +15,53 @@ const methods = [
 ];
 const method = ref(methods[0][0]),
   paying = ref(false);
+const verification = computed(() => paymentChecks.get(props.ticket.id));
+async function reconcile(id, confirmed) {
+  // Once the server has accepted a payment, retry only the read.
+  try {
+    await refresh();
+  } catch {
+    return;
+  }
+  const order = db.bookings.find((t) => t.id === id);
+  if (order?.status === "confirmed") {
+    toast.add({
+      severity: "success",
+      summary: "Demo payment complete · Ticket confirmed",
+      life: 2600,
+    });
+    emit("paid");
+  } else if (order?.status === "pending" && !confirmed) {
+    paymentChecks.delete(id);
+    toast.add({
+      severity: "warn",
+      summary: "Payment not confirmed. Your hold is still active.",
+      life: 4500,
+    });
+  }
+}
 async function pay() {
-  if (paying.value || props.time === "00:00") return;
+  if (paying.value || (!verification.value && props.time === "00:00")) return;
+  const id = props.ticket.id,
+    user = me.value?.id;
   paying.value = true;
   try {
-    const ok = await run(
-      () =>
-        mutate("bookings/" + props.ticket.id + "/pay", "POST", {
-          method: method.value,
-        }),
-      "Demo payment complete · Ticket confirmed",
-    );
-    if (ok) emit("paid");
+    if (!verification.value) {
+      try {
+        await api("bookings/" + id + "/pay", {
+          method: "POST",
+          body: JSON.stringify({ method: method.value }),
+        });
+        paymentChecks.set(id, { user, confirmed: true });
+      } catch (e) {
+        if (e.status === 401 || e.status === 403 || e.status === 400) {
+          toast.add({ severity: "error", summary: e.message, life: 4500 });
+          return;
+        }
+        paymentChecks.set(id, { user, confirmed: false });
+      }
+    }
+    await reconcile(id, paymentChecks.get(id)?.confirmed);
   } finally {
     paying.value = false;
   }
@@ -54,52 +89,84 @@ async function pay() {
         <p>Seats {{ ticket.seats.join(", ") }}</p>
       </div>
     </div>
-    <div class="hold">
-      <i class="pi pi-clock" />Seats held for
-      <strong role="timer">{{ time }}</strong>
-    </div>
-    <fieldset :disabled="paying">
-      <legend>Payment method</legend>
-      <label
-        v-for="[name, icon] in methods"
-        :key="name"
-        :class="{ active: name === method }"
-      >
-        <i :class="'pi pi-' + icon" />{{ name }}
-        <input v-model="method" type="radio" name="method" :value="name" />
-      </label>
-    </fieldset>
-    <div class="demo">
-      <QrcodeSvg
-        v-if="method === 'Kaspi QR'"
-        :size="92"
-        :margin="4"
-        :value="'LevelUp demo only · LU-' + ticket.id + ' · No transfer'"
-        aria-label="Sample QR code"
+    <div v-if="verification" class="payment-result" role="status">
+      <i
+        :class="verification.confirmed ? 'pi pi-check-circle' : 'pi pi-cloud'"
       />
-      <i v-else class="pi pi-shield" />
-      <div>
-        <b>Demo payment</b>
-        <p>
-          {{
-            method === "Kaspi QR"
-              ? "Sample QR only. No scan required."
-              : method === "Bank Card"
-                ? "Test card •••• 4242. No details required."
-                : "Simulated wallet. No device required."
-          }}
-          No money will be charged.
-        </p>
+      <h3>
+        {{
+          verification.confirmed ? "Payment confirmed" : "Checking your payment"
+        }}
+      </h3>
+      <p>
+        {{
+          verification.confirmed
+            ? "Your ticket is saved. Refresh to see your QR code."
+            : "We could not verify the result. Check the order before trying to pay again."
+        }}
+      </p>
+    </div>
+    <template v-else
+      ><div class="hold">
+        <i class="pi pi-clock" />Seats held for
+        <strong role="timer">{{ time }}</strong>
       </div>
-    </div>
-    <div class="split bill">
-      <span
-        >{{ ticket.seats.length }} ×
-        {{ money(ticket.total / ticket.seats.length) }}</span
-      ><strong>{{ money(ticket.total) }}</strong>
-    </div>
+      <fieldset :disabled="paying">
+        <legend>Payment method</legend>
+        <label
+          v-for="[name, icon] in methods"
+          :key="name"
+          :class="{ active: name === method }"
+        >
+          <i :class="'pi pi-' + icon" />{{ name }}
+          <input v-model="method" type="radio" name="method" :value="name" />
+        </label>
+      </fieldset>
+      <div class="demo">
+        <QrcodeSvg
+          v-if="method === 'Kaspi QR'"
+          :size="92"
+          :margin="4"
+          :value="'Cinny demo only · CN-' + ticket.id + ' · No transfer'"
+          aria-label="Sample QR code"
+        />
+        <i v-else class="pi pi-shield" />
+        <div>
+          <b>Demo payment</b>
+          <p>
+            {{
+              method === "Kaspi QR"
+                ? "Sample QR only. No scan required."
+                : method === "Bank Card"
+                  ? "Test card •••• 4242. No details required."
+                  : "Simulated wallet. No device required."
+            }}
+            No money will be charged.
+          </p>
+        </div>
+      </div>
+      <div class="split bill">
+        <span
+          >{{ ticket.seats.length }} ×
+          {{ money(ticket.total / ticket.seats.length) }}</span
+        ><strong>{{ money(ticket.total) }}</strong>
+      </div>
+    </template>
     <template #footer>
       <Button
+        v-if="verification"
+        class="verify-payment"
+        fluid
+        icon="pi pi-refresh"
+        :loading="paying"
+        :disabled="paying"
+        :label="
+          verification.confirmed ? 'Refresh ticket' : 'Check payment status'
+        "
+        @click="pay"
+      />
+      <Button
+        v-else
         class="pay-submit"
         :loading="paying"
         :disabled="paying || time === '00:00'"
@@ -113,6 +180,21 @@ async function pay() {
   </Dialog>
 </template>
 <style>
+.pay-dialog .payment-result {
+  padding: 24px;
+  margin-top: 20px;
+  background: var(--tint);
+  border-radius: 14px;
+  text-align: center;
+}
+.pay-dialog .payment-result i {
+  font-size: 28px;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.pay-dialog .verify-payment {
+  width: 100%;
+}
 .p-dialog.pay-dialog {
   width: 508px;
 }

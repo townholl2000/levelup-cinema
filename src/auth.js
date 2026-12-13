@@ -2,6 +2,7 @@ import { computed, shallowRef, reactive, ref } from "vue";
 export const me = shallowRef(null);
 export const admin = computed(() => me.value?.role === "admin");
 export const db = reactive({
+  holdLimit: 8,
   movies: [],
   users: [],
   genres: [],
@@ -13,11 +14,12 @@ export const db = reactive({
   news: [],
   occupied: [],
 });
+export const paymentChecks = reactive(new Map());
 export const connectionError = ref("");
 export async function api(path, options = {}) {
   const res = await fetch("/api/" + path, {
     ...options,
-    headers: { "Content-Type": "application/json", "X-LevelUp": "1" },
+    headers: { "Content-Type": "application/json", "X-Cinny": "1" },
     cache: "no-store",
   });
   const result = await res.json().catch(() => null);
@@ -45,13 +47,18 @@ export async function refresh() {
         () => refresh().catch(() => {}),
         Math.max(250, state.nextExpiry - serverNow() + 100),
       );
+    for (const [id, check] of paymentChecks) {
+      const order = state.bookings.find((b) => b.id === id);
+      if (!order || order.status !== "pending" || check.user !== profile?.id)
+        paymentChecks.delete(id);
+    }
     Object.assign(db, state);
     me.value = profile;
     connectionError.value = "";
   } catch (e) {
     if (id === revision)
       connectionError.value =
-        "Connection lost. Make sure the LevelUp server is running.";
+        "Connection lost. Make sure the Cinny server is running.";
     throw e;
   }
 }

@@ -4,6 +4,8 @@ import { useRouter } from "vue-router";
 import { booking, screeningDates } from "../booking";
 import {
   me,
+  db,
+  myBookings,
   admin,
   byId,
   upcoming,
@@ -25,6 +27,7 @@ const {
   sessionId,
   chosen: requested,
   date: preferred,
+  offer: previousOffer,
 } = booking.value;
 const movie = computed(() => byId("movies", movieId));
 const shows = computed(() =>
@@ -48,6 +51,31 @@ const chosen = ref(
     .filter((x) => requested.includes(x) && !taken.value.includes(x)),
 );
 const changed = ref(chosen.value.length < requested.length);
+const termsChanged = ref(false);
+const remaining = computed(() =>
+  Math.max(
+    0,
+    db.holdLimit -
+      myBookings.value
+        .filter((b) => b.sessionId === sid.value && b.status === "pending")
+        .reduce((sum, b) => sum + b.seats.length, 0),
+  ),
+);
+const limitReached = computed(() => chosen.value.length >= remaining.value);
+const originalOffer = ref(previousOffer || session.value?.offer);
+function rejectChange() {
+  termsChanged.value = true;
+  chosen.value = [];
+  sid.value = null;
+  originalOffer.value = null;
+}
+if (previousOffer && previousOffer !== session.value?.offer) rejectChange();
+watch(
+  () => session.value?.offer,
+  (current) => {
+    if (originalOffer.value && current !== originalOffer.value) rejectChange();
+  },
+);
 const occupied = computed(() => new Set(taken.value));
 const selectedSeats = computed(() => new Set(chosen.value));
 const total = computed(() =>
@@ -67,6 +95,8 @@ const sortedSeats = computed(() =>
 );
 function select(show) {
   enlarged.value = false;
+  termsChanged.value = false;
+  originalOffer.value = show?.offer;
   sid.value = show?.id || null;
   chosen.value = [];
   changed.value = false;
@@ -93,14 +123,16 @@ async function submit() {
         "?session=" +
         sid.value +
         "&seats=" +
-        chosen.value.join(",");
+        chosen.value.join(",") +
+        "&offer=" +
+        originalOffer.value;
       close();
       await router.push({ path: "/login", query: { next } });
     } else {
       let order;
       if (
         await run(async () => {
-          order = await book(sid.value, chosen.value);
+          order = await book(sid.value, chosen.value, originalOffer.value);
         })
       ) {
         close();
@@ -150,6 +182,10 @@ async function submit() {
       </div>
     </template>
     <template v-if="movie">
+      <p v-if="termsChanged" class="error" role="alert">
+        The screening changed or is no longer on sale. Check the new details and
+        choose a showtime again.
+      </p>
       <template v-if="!sid">
         <div class="show-info">
           <Poster :movie="movie" />
@@ -237,7 +273,12 @@ async function submit() {
                         ? ' · Occupied'
                         : ' · ' + money(session.price))
                     "
-                    :disabled="occupied.has(label) || admin || submitting"
+                    :disabled="
+                      occupied.has(label) ||
+                      admin ||
+                      submitting ||
+                      (limitReached && !selectedSeats.has(label))
+                    "
                     @click="toggle(label)"
                   >
                     <svg
@@ -293,6 +334,17 @@ async function submit() {
               <dd>{{ chosen.length }} × {{ money(session.price) }}</dd>
             </div>
           </dl>
+          <p
+            v-if="!admin && (limitReached || remaining < db.holdLimit)"
+            class="hold-limit"
+            role="status"
+          >
+            Up to {{ db.holdLimit }} unpaid seats per screening.
+            <template v-if="remaining < db.holdLimit"
+              >You can select {{ remaining }} here.
+              <RouterLink class="link" to="/tickets">Manage holds</RouterLink>
+            </template>
+          </p>
           <p v-if="changed" class="error" role="alert">
             A seat is no longer available. Please check your selection.
           </p>
@@ -305,12 +357,17 @@ async function submit() {
             </div>
             <Button
               :loading="submitting"
-              :disabled="!chosen.length || submitting"
+              :disabled="
+                !chosen.length || chosen.length > remaining || submitting
+              "
               icon="pi pi-ticket"
               :label="me ? 'Checkout' : 'Sign in to book'"
               @click="submit"
             />
-            <small>Seats held for up to 10 minutes</small>
+            <small
+              >Up to {{ db.holdLimit }} seats · 10 min hold or until
+              showtime</small
+            >
           </div>
         </aside>
       </div>
@@ -331,7 +388,7 @@ async function submit() {
         </div>
         <Button
           :loading="submitting"
-          :disabled="!chosen.length || submitting"
+          :disabled="!chosen.length || chosen.length > remaining || submitting"
           :label="me ? 'Checkout' : 'Sign in to book'"
           @click="submit"
         />
@@ -339,3 +396,11 @@ async function submit() {
     </template>
   </Dialog>
 </template>
+
+<style scoped>
+.hold-limit {
+  font-size: 13px;
+  color: var(--gold);
+  padding-block: 8px;
+}
+</style>

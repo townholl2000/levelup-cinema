@@ -116,7 +116,7 @@ SET search_path = cinema, public;
 SET TIME ZONE 5; -- UTC+05:00
 INSERT INTO roles VALUES ('admin','Administrator'),('customer','Viewer');
 INSERT INTO users(name,email,role) VALUES
- ('Cinema Manager','admin@levelup.test','admin'),('Alex Miller','viewer@levelup.test','customer'),
+ ('Cinema Manager','admin@cinny.test','admin'),('Alex Miller','viewer@cinny.test','customer'),
  ('Dana Kim','dana@example.test','customer'),('Amir Ospan','amir@example.test','customer'),
  ('Sara Park','sara@example.test','customer');
 INSERT INTO genres(name) VALUES ('Sci-fi'),('Animation'),('Thriller'),('Drama'),('Comedy'),('Adventure'),('Action');
@@ -167,9 +167,9 @@ INSERT INTO news(movie_id,title,text,published_at) VALUES
 (6,'Interstellar is back on the big screen','Watch our Christopher Nolan retrospective in IMAX and Dolby Atmos.',now()-interval '2 days'),
 (2,'Inside the art of the Spider-Verse','See the watercolor backgrounds and cut-paper edges of a comic book world in motion.',now()-interval '4 days');
 
-UPDATE users SET password_hash='scrypt:32768:8:1$0HWhHKnRqX1Rb1NK$2fa614e6d87c30d4949a6a2dd8af4079f6e539e68427f73052856d72c96cfa231ec3020c300ecd792f680e66dbdab574a52d3178cf22364cb85afcaea28f0a79' WHERE email='viewer@levelup.test';
+UPDATE users SET password_hash='scrypt:32768:8:1$0HWhHKnRqX1Rb1NK$2fa614e6d87c30d4949a6a2dd8af4079f6e539e68427f73052856d72c96cfa231ec3020c300ecd792f680e66dbdab574a52d3178cf22364cb85afcaea28f0a79' WHERE email='viewer@cinny.test';
 
-UPDATE users SET password_hash='scrypt:32768:8:1$m7i89pQwqjpvgmF2$c163abfd3d13985affe025dcafc7673f7f9f3deb14ed7ec6eb61c225ff9cf60fb9903e941e388bf05039d090bf1f5da879b051905fa72702ebf5be03fe4c9047' WHERE email='admin@levelup.test';
+UPDATE users SET password_hash='scrypt:32768:8:1$m7i89pQwqjpvgmF2$c163abfd3d13985affe025dcafc7673f7f9f3deb14ed7ec6eb61c225ff9cf60fb9903e941e388bf05039d090bf1f5da879b051905fa72702ebf5be03fe4c9047' WHERE email='admin@cinny.test';
 -- Run once inside the installation transaction, after the original schema and seed.
 SET search_path = cinema, public;
 ALTER TABLE bookings ADD COLUMN ticket_code uuid UNIQUE;
@@ -200,4 +200,49 @@ SELECT b.id,b.user_id,b.session_id,b.status,b.created_at,
        array_agg(st.label ORDER BY st.id) AS seats
 FROM booking_state b JOIN booking_seats bs ON bs.booking_id=b.id JOIN seats st ON st.id=bs.seat_id
 GROUP BY b.id,b.user_id,b.session_id,b.status,b.created_at;
+-- Applied once under the initialization lock for both local and hosted installs.
+SET search_path = cinema, public;
+ALTER TABLE sessions ADD COLUMN sales text NOT NULL DEFAULT 'open'
+    CHECK (sales IN ('open','paused','cancelled'));
+ALTER TABLE sessions DROP CONSTRAINT sessions_hall_id_starts_at_key;
+CREATE UNIQUE INDEX reserved_show_time ON sessions(hall_id, starts_at)
+    WHERE sales <> 'cancelled';
+
+-- A cancelled screening remains the source of all historical orders.
+-- Product names and runtime are kept as they were when the seats were held.
+ALTER TABLE bookings
+    ADD COLUMN movie_title text,
+    ADD COLUMN hall_name text,
+    ADD COLUMN runtime integer,
+    ADD COLUMN checked_in_at timestamptz,
+    ADD COLUMN checked_in_by integer REFERENCES users,
+    ADD CONSTRAINT admission_actor CHECK ((checked_in_at IS NULL) = (checked_in_by IS NULL));
+UPDATE bookings b SET movie_title=m.title, hall_name=h.name, runtime=m.duration
+FROM sessions s JOIN movies m ON m.id=s.movie_id JOIN halls h ON h.id=s.hall_id
+WHERE b.session_id=s.id;
+ALTER TABLE bookings ALTER COLUMN movie_title SET NOT NULL,
+    ALTER COLUMN hall_name SET NOT NULL, ALTER COLUMN runtime SET NOT NULL;
+CREATE TABLE refund_requests (
+    booking_id int PRIMARY KEY REFERENCES bookings,
+    reason varchar(500) NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','declined','approved')),
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    handled_at timestamptz,
+    handled_by int REFERENCES users,
+    CHECK ((status='requested') = (handled_at IS NULL)),
+    CHECK ((handled_at IS NULL) = (handled_by IS NULL))
+);
+-- Compare the exact terms shown to a viewer with the current catalogue under lock.
+CREATE VIEW screening_offers AS
+SELECT s.*, m.title, m.duration, h.name AS hall_name,
+       md5(json_build_array(s.id,s.movie_id,s.hall_id,s.starts_at,s.price,
+              s.sales,m.title,m.duration,h.name,h.row_count,h.col_count)::text) AS offer
+FROM sessions s JOIN movies m ON m.id=s.movie_id JOIN halls h ON h.id=s.hall_id;
+CREATE VIEW ticket_details AS
+SELECT b.*,s.movie_id,s.starts_at,s.sales,
+       s.starts_at + b.runtime * interval '1 minute' AS ends_at,
+       CASE WHEN r.status='requested' AND s.starts_at <= localtimestamp THEN 'expired'
+            ELSE r.status END AS request_status,r.reason
+FROM bookings b JOIN sessions s ON s.id=b.session_id
+LEFT JOIN refund_requests r ON r.booking_id=b.id;
 COMMIT;

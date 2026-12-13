@@ -22,7 +22,7 @@ const router = createRouter({
     { path: "/login", component: Account },
     { path: "/register", component: Account },
     {
-      path: "/admin/:section(dashboard|movies|genres|halls|sessions|bookings|payments|users|reviews)?",
+      path: "/admin/:section(dashboard|movies|genres|halls|sessions|bookings|payments|users|reviews|news|checkin)?",
       component: () => import("./views/Admin.vue"),
       meta: { private: true, admin: true },
     },
@@ -61,8 +61,9 @@ router.afterEach((to, from, failure) => {
       login: "Sign In",
       register: "Create Account",
       admin: "Dashboard",
+      checkin: "Ticket check",
     }[section] || section[0].toUpperCase() + section.slice(1);
-  document.title = name + " · LevelUp Cinema";
+  document.title = name + " · Cinny";
 });
 router.onError(resetLoading);
 export default router;

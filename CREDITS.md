@@ -1,4 +1,4 @@
-# LevelUp Cinema
+# Cinny
 
 The films, posters and stills belong to their respective rights holders. Movie art was sourced from the TMDB image CDN for this classroom prototype. This product is not endorsed or certified by TMDB. The example program, showtimes, prices, ratings, viewer profiles, reviews and news are illustrative. Replace or clear the artwork for public distribution as appropriate.
 
@@ -21,3 +21,5 @@ Manrope, PrimeIcons and package notices are in licenses.
 - [spider.jpg](https://image.tmdb.org/t/p/w500/8Vt6mWEReuy4Of61Lnj5Xj704m8.jpg)
 - [spider-bg.jpg](https://image.tmdb.org/t/p/w1280/4HodYYKEIsGOdinkGi2Ucz6X9i0.jpg)
 - [tenet.jpg](https://image.tmdb.org/t/p/w780/k68nPLbIST6NP96JmTxmZijEvCA.jpg)
+
+QR image decoding uses jsQR 1.4.0 (Apache-2.0). Its license is included in licenses/jsQR.txt. Ticket QR rendering uses qrcode.vue.
